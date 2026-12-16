@@ -1,4 +1,4 @@
-import { estimateUkDeFbaFees } from "./fba-estimator";
+import { getAmazonSizeTier } from "./fba-size-tier";
 
 export type RequirementKind = "STATUTORY" | "AI_SUGGESTED";
 
@@ -48,150 +48,55 @@ export function analyzeFbaSizeAndThreshold(params: {
   const rawL = Math.max(0, Number(params.lengthCm) || 0);
   const rawW = Math.max(0, Number(params.widthCm) || 0);
   const rawH = Math.max(0, Number(params.heightCm) || 0);
-  const sorted = [rawL, rawW, rawH].sort((a, b) => b - a) as [
-    number,
-    number,
-    number
-  ];
-  const [L, W, H] = sorted;
-
   const actualWeightG = Math.max(0, Math.round(Number(params.grossWeightG) || 0));
-  const actualWeightKg = round2(actualWeightG / 1000);
-  const hasDims = L > 0 && W > 0 && H > 0;
-  // Exact SKILL.md §2.2 volumetric weight divisor: / 5000 (kg) => / 5 (g)
-  const volumetricWeightG = hasDims ? Math.round((L * W * H) / 5) : 0;
-  const volumetricWeightKg = round2(volumetricWeightG / 1000);
-  const chargeableWeightG = Math.max(actualWeightG, volumetricWeightG);
-  const chargeableWeightKg = round2(chargeableWeightG / 1000);
-  const isVolumetricDominant = hasDims && volumetricWeightG > actualWeightG;
 
-  const current = estimateUkDeFbaFees({
-    lengthCm: L,
-    widthCm: W,
-    heightCm: H,
-    weightG: actualWeightG,
-  });
+  const tier = getAmazonSizeTier("UK", rawL, rawW, rawH, actualWeightG);
 
-  const thresholdAlerts: FbaThresholdAlert[] = [];
-
-  if (hasDims && actualWeightG > 0) {
-    // Define target cheaper tier limits [L, W, H, maxActualG]
-    const tierTargets: Array<{
-      label: string;
-      maxL: number;
-      maxW: number;
-      maxH: number;
-      maxActualG: number;
-    }> = [
-      { label: "超大号信封件", maxL: 33, maxW: 23, maxH: 6, maxActualG: 960 },
-      { label: "小号包裹", maxL: 35, maxW: 25, maxH: 12, maxActualG: 3900 },
-      { label: "标准包裹", maxL: 45, maxW: 34, maxH: 26, maxActualG: 11900 },
+  if (!tier) {
+    const sorted = [rawL, rawW, rawH].sort((a, b) => b - a) as [
+      number,
+      number,
+      number
     ];
-
-    for (const target of tierTargets) {
-      const overL = round1(L - target.maxL);
-      const overW = round1(W - target.maxW);
-      const overH = round1(H - target.maxH);
-      const overWeight = actualWeightG - target.maxActualG;
-
-      // Only trigger actionable near-threshold alert when NOT already inside this tier,
-      // weight qualifies (or within 200g), and 1–2 dimensions exceed by <= 3.5 cm (35mm)
-      const exceededAxes: Array<{ label: string; overCm: number }> = [];
-      if (overL > 0) exceededAxes.push({ label: "长度", overCm: overL });
-      if (overW > 0) exceededAxes.push({ label: "宽度", overCm: overW });
-      if (overH > 0) exceededAxes.push({ label: "高度", overCm: overH });
-
-      const allSmallExcess =
-        exceededAxes.length >= 1 &&
-        exceededAxes.length <= 2 &&
-        exceededAxes.every((ax) => ax.overCm <= 3.5) &&
-        overWeight <= 150;
-
-      if (!allSmallExcess) continue;
-
-      const simulated = estimateUkDeFbaFees({
-        lengthCm: Math.min(L, target.maxL),
-        widthCm: Math.min(W, target.maxW),
-        heightCm: Math.min(H, target.maxH),
-        weightG: Math.min(actualWeightG, target.maxActualG),
-      });
-
-      const ukSave = round2(current.ukFeeGbp - simulated.ukFeeGbp);
-      const deSave = round2(current.deFeeEur - simulated.deFeeEur);
-
-      if (ukSave >= 0.08 || deSave >= 0.08) {
-        const axisText = exceededAxes
-          .map((ax) => `${ax.label}超出 ${Math.round(ax.overCm * 10)}mm`)
-          .join("、");
-        const excessText = exceededAxes
-          .map((ax) => `${Math.round(ax.overCm * 10)}mm`)
-          .join(" / ");
-        thresholdAlerts.push({
-          targetTierLabel: target.label,
-          axisLabel: exceededAxes.map((ax) => ax.label).join("/"),
-          excessText,
-          ukSavingsGbp: Math.max(0, ukSave),
-          deSavingsEur: Math.max(0, deSave),
-          message: `${axisText}（超过「${target.label}」上限），压缩包装尺寸后单件预计可省 £${Math.max(
-            0,
-            ukSave
-          ).toFixed(2)}（英国）/ €${Math.max(0, deSave).toFixed(2)}（德国）`,
-        });
-      }
-    }
-
-    // Also check weight sub-bracket overshoot (within 80g above a cheaper weight bracket!)
-    const weightBrackets = [100, 150, 210, 400, 460, 900, 1400, 1900, 2900];
-    for (const bracketG of weightBrackets) {
-      const overG = chargeableWeightG - bracketG;
-      if (overG > 0 && overG <= 80) {
-        // Simulate reducing weight/dim-weight just inside bracketG
-        const scale = Math.cbrt(bracketG / Math.max(1, volumetricWeightG));
-        const simL = isVolumetricDominant ? round1(L * scale * 0.99) : L;
-        const simW = isVolumetricDominant ? round1(W * scale * 0.99) : W;
-        const simH = isVolumetricDominant ? round1(H * scale * 0.99) : H;
-        const simWeight = Math.min(actualWeightG, bracketG);
-        const simulated = estimateUkDeFbaFees({
-          lengthCm: simL,
-          widthCm: simW,
-          heightCm: simH,
-          weightG: simWeight,
-        });
-        const ukSave = round2(current.ukFeeGbp - simulated.ukFeeGbp);
-        const deSave = round2(current.deFeeEur - simulated.deFeeEur);
-        if (ukSave >= 0.08 || deSave >= 0.08) {
-          thresholdAlerts.push({
-            targetTierLabel: `${bracketG}g 运费档`,
-            axisLabel: isVolumetricDominant ? "体积计费重" : "含包装毛重",
-            excessText: `${overG}g`,
-            ukSavingsGbp: Math.max(0, ukSave),
-            deSavingsEur: Math.max(0, deSave),
-            message: `${
-              isVolumetricDominant ? "体积计费重" : "实测毛重"
-            }超出 ${bracketG}g 档位仅 ${overG}g，优化包材减重/微缩后单件可省 £${Math.max(
-              0,
-              ukSave
-            ).toFixed(2)}（英国）/ €${Math.max(0, deSave).toFixed(2)}（德国）`,
-          });
-          break;
-        }
-      }
-    }
+    return {
+      sortedDimsCm: sorted,
+      actualWeightG: 0,
+      actualWeightKg: 0,
+      volumetricWeightG: 0,
+      volumetricWeightKg: 0,
+      chargeableWeightG: 0,
+      chargeableWeightKg: 0,
+      isVolumetricDominant: false,
+      tierLabel: "标准包裹（默认参考）",
+      tierEn: "Standard Parcel",
+      ukFeeGbp: 3.38,
+      deFeeEur: 4.25,
+      thresholdAlerts: [],
+    };
   }
 
+  const thresholdAlerts: FbaThresholdAlert[] = tier.thresholdAlerts.map((a) => ({
+    targetTierLabel: a.targetTierLabel,
+    axisLabel: a.axisLabel,
+    excessText: a.excessText,
+    ukSavingsGbp: a.ukSavingsGbp,
+    deSavingsEur: a.deSavingsEur,
+    message: a.message,
+  }));
+
   return {
-    sortedDimsCm: sorted,
-    actualWeightG,
-    actualWeightKg,
-    volumetricWeightG,
-    volumetricWeightKg,
-    chargeableWeightG,
-    chargeableWeightKg,
-    isVolumetricDominant,
-    tierLabel: current.tierLabel,
-    tierEn: current.tierEn,
-    ukFeeGbp: current.ukFeeGbp,
-    deFeeEur: current.deFeeEur,
+    sortedDimsCm: tier.sortedDimsCm,
+    actualWeightG: tier.actualWeightG,
+    actualWeightKg: round2(tier.actualWeightG / 1000),
+    volumetricWeightG: tier.volumetricWeightG,
+    volumetricWeightKg: round2(tier.volumetricWeightG / 1000),
+    chargeableWeightG: tier.billableWeightG,
+    chargeableWeightKg: round2(tier.billableWeightG / 1000),
+    isVolumetricDominant: tier.isVolumetricDominant,
+    tierLabel: tier.tierLabel,
+    tierEn: tier.tierEn,
+    ukFeeGbp: tier.ukFeeGbp,
+    deFeeEur: tier.deFeeEur,
     thresholdAlerts,
   };
 }

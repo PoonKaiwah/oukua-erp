@@ -1,9 +1,10 @@
 /**
- * 亚马逊英国站（UK, GBP）与德国站（DE, EUR）统一 FBA 包装尺寸分段与临界点省费判定引擎
+ * 亚马逊英国站（UK, GBP）与德国站（DE, EUR）统一 FBA 包装尺寸分段与临界点省费判定引擎（单一真源）
  * 严格遵循 oukuo-erp-architect 确定性算账规范：
  * - 体积重 = (长cm × 宽cm × 高cm) / 5000 (kg) -> (L × W × H) / 5 (g)
  * - 计费重 = 信封类取实重，包裹及大件类取 max(实重, 体积重)
- * - 临界点预警：若仅超出上一档更便宜尺寸/重量分段 ≤ 1.5cm 或 ≤ 30g，输出精准省费建议
+ * - 临界点预警：当长/宽/高超出上一档更便宜尺寸上限 ≤ 2.0cm，或计费重超出更便宜重量档 ≤ 40g 时触发，
+ *   精准输出英国可省 £X.XX 与德国可省 €X.XX。
  */
 
 export type FbaSite = "UK" | "DE";
@@ -23,6 +24,10 @@ export interface SizeTierThresholdAlert {
   targetTierLabel: string;
   targetFee: number;
   savingsAmount: number;
+  ukSavingsGbp: number;
+  deSavingsEur: number;
+  axisLabel: string;
+  excessText: string;
   currency: "GBP" | "EUR";
   currencySymbol: "£" | "€";
   exceededDimension?: "length" | "width" | "height" | "weight";
@@ -36,7 +41,7 @@ export interface AmazonSizeTierResult {
   currency: "GBP" | "EUR";
   currencySymbol: "£" | "€";
   tierCode: AmazonSizeTierCode;
-  tierLabel: string; // 如「标准信封」「大号信封」「小号包裹」「标准包裹」「大件超规」
+  tierLabel: string;
   tierEn: string;
   sortedDimsCm: [number, number, number]; // [L, W, H] 降序
   actualWeightG: number;
@@ -49,6 +54,7 @@ export interface AmazonSizeTierResult {
   maxAllowedDimsCm: [number, number, number];
   maxAllowedWeightG: number;
   thresholdAlert: SizeTierThresholdAlert | null;
+  thresholdAlerts: SizeTierThresholdAlert[];
 }
 
 interface TierRule {
@@ -60,6 +66,7 @@ interface TierRule {
   maxH: number;
   maxWeightG: number;
   usesVolumetric: boolean;
+  weightBrackets: number[];
   calcFee: (billableG: number) => { uk: number; de: number };
 }
 
@@ -73,6 +80,7 @@ const EU_UK_TIER_RULES: TierRule[] = [
     maxH: 2.5,
     maxWeightG: 100,
     usesVolumetric: false,
+    weightBrackets: [],
     calcFee: () => ({ uk: 1.83, de: 2.28 }),
   },
   {
@@ -84,6 +92,7 @@ const EU_UK_TIER_RULES: TierRule[] = [
     maxH: 2.5,
     maxWeightG: 460,
     usesVolumetric: false,
+    weightBrackets: [210],
     calcFee: (g) =>
       g <= 210 ? { uk: 2.02, de: 2.52 } : { uk: 2.18, de: 2.75 },
   },
@@ -96,6 +105,7 @@ const EU_UK_TIER_RULES: TierRule[] = [
     maxH: 4,
     maxWeightG: 960,
     usesVolumetric: false,
+    weightBrackets: [460],
     calcFee: (g) =>
       g <= 460 ? { uk: 2.45, de: 3.05 } : { uk: 2.72, de: 3.42 },
   },
@@ -108,6 +118,7 @@ const EU_UK_TIER_RULES: TierRule[] = [
     maxH: 6,
     maxWeightG: 960,
     usesVolumetric: false,
+    weightBrackets: [460],
     calcFee: (g) =>
       g <= 460 ? { uk: 2.58, de: 3.22 } : { uk: 2.86, de: 3.58 },
   },
@@ -120,10 +131,11 @@ const EU_UK_TIER_RULES: TierRule[] = [
     maxH: 12,
     maxWeightG: 3900,
     usesVolumetric: true,
+    weightBrackets: [150, 400, 900, 1400, 1900],
     calcFee: (g) => {
       if (g <= 150) return { uk: 2.85, de: 3.45 };
       if (g <= 400) return { uk: 3.05, de: 3.75 };
-      if (g <= 900) return { uk: 3.32, de: 4.10 };
+      if (g <= 900) return { uk: 3.32, de: 4.1 };
       if (g <= 1400) return { uk: 3.55, de: 4.45 };
       if (g <= 1900) return { uk: 3.85, de: 4.85 };
       return { uk: 4.35, de: 5.45 };
@@ -138,6 +150,7 @@ const EU_UK_TIER_RULES: TierRule[] = [
     maxH: 26,
     maxWeightG: 11900,
     usesVolumetric: true,
+    weightBrackets: [150, 400, 900, 1400, 1900, 2900, 5900],
     calcFee: (g) => {
       if (g <= 150) return { uk: 3.05, de: 3.85 };
       if (g <= 400) return { uk: 3.38, de: 4.25 };
@@ -158,6 +171,7 @@ const EU_UK_TIER_RULES: TierRule[] = [
     maxH: 46,
     maxWeightG: 17600,
     usesVolumetric: true,
+    weightBrackets: [1760, 2760, 3760, 4760],
     calcFee: (g) => {
       const extraKg = Math.max(0, Math.ceil((g - 1760) / 1000));
       return {
@@ -175,6 +189,7 @@ const EU_UK_TIER_RULES: TierRule[] = [
     maxH: 60,
     maxWeightG: 23000,
     usesVolumetric: true,
+    weightBrackets: [1760, 2760, 3760, 4760],
     calcFee: (g) => {
       const extraKg = Math.max(0, Math.ceil((g - 1760) / 1000));
       return {
@@ -194,9 +209,10 @@ function round1(n: number): number {
 }
 
 /**
- * Compute Amazon UK / DE FBA size tier, volumetric weight, estimated fee,
- * and near-threshold compression alert (triggers when exceeding a cheaper tier
- * by <= 1.5 cm on dimensions or <= 30 g on weight).
+ * Single source of truth for Amazon UK (GBP) & DE (EUR) FBA size tier, volumetric weight,
+ * estimated fee, and ALL reachable near-threshold downgrade savings alerts:
+ * - Dimension excess <= 2.0 cm above a cheaper tier limit
+ * - Billable/actual weight excess <= 40 g above a cheaper tier or intra-tier weight bracket
  */
 export function getAmazonSizeTier(
   site: FbaSite,
@@ -228,7 +244,6 @@ export function getAmazonSizeTier(
     const dimsFit = !hasDims || (L <= r.maxL && W <= r.maxW && H <= r.maxH);
     const weightFit = actualWeightG <= r.maxWeightG;
     if (dimsFit && weightFit) {
-      // If dimensions are missing (weight-only), never classify as Envelope unless <= 100g
       if (!hasDims && !r.usesVolumetric && actualWeightG > 100) {
         continue;
       }
@@ -250,11 +265,11 @@ export function getAmazonSizeTier(
   const currencySymbol: "£" | "€" = isDe ? "€" : "£";
   const currentFee = isDe ? fees.de : fees.uk;
 
-  // Check if compressing dims by <= 1.5 cm OR weight by <= 30 g drops into a cheaper tier!
-  let thresholdAlert: SizeTierThresholdAlert | null = null;
-  const MAX_DIM_TRIM_CM = 1.5;
-  const MAX_WEIGHT_TRIM_G = 30;
+  const MAX_DIM_TRIM_CM = 2.0;
+  const MAX_WEIGHT_TRIM_G = 40;
+  const thresholdAlerts: SizeTierThresholdAlert[] = [];
 
+  // 1) Cross-tier downgrade checks (dimension excess <= 2.0cm AND weight excess <= 40g)
   for (let i = 0; i < matchedIdx; i += 1) {
     const cheaper = EU_UK_TIER_RULES[i];
     const overL = hasDims ? Math.max(0, round1(L - cheaper.maxL)) : 0;
@@ -271,7 +286,6 @@ export function getAmazonSizeTier(
     if (!dimsReachable || !weightReachable) continue;
     if (overL === 0 && overW === 0 && overH === 0 && overG === 0) continue;
 
-    // Estimate fee if trimmed down to fit cheaper tier
     const trimmedL = Math.min(L, cheaper.maxL);
     const trimmedW = Math.min(W, cheaper.maxW);
     const trimmedH = Math.min(H, cheaper.maxH);
@@ -283,32 +297,41 @@ export function getAmazonSizeTier(
       ? Math.max(trimmedActualG, trimmedVolG)
       : trimmedActualG;
     const cheaperFees = cheaper.calcFee(cheaperBillableG);
+    const ukSavingsGbp = Math.max(0, round2(fees.uk - cheaperFees.uk));
+    const deSavingsEur = Math.max(0, round2(fees.de - cheaperFees.de));
     const cheaperFee = isDe ? cheaperFees.de : cheaperFees.uk;
-    const savings = round2(currentFee - cheaperFee);
+    const savings = isDe ? deSavingsEur : ukSavingsGbp;
 
-    if (savings <= 0.05) continue;
+    if (ukSavingsGbp <= 0.05 && deSavingsEur <= 0.05) continue;
 
-    // Build human-readable compression hint
     const parts: string[] = [];
+    const axes: string[] = [];
+    const excessParts: string[] = [];
     let primaryDim: SizeTierThresholdAlert["exceededDimension"] = undefined;
     let maxCm = 0;
 
     if (overH > 0) {
-      parts.push(`厚度/高度超出 ${overH.toFixed(1)}cm（限 ${cheaper.maxH}cm）`);
+      parts.push(`高度超出 ${Math.round(overH * 10)}mm（限 ${cheaper.maxH}cm）`);
+      axes.push("高度");
+      excessParts.push(`${Math.round(overH * 10)}mm`);
       if (overH >= maxCm) {
         maxCm = overH;
         primaryDim = "height";
       }
     }
     if (overW > 0) {
-      parts.push(`宽度超出 ${overW.toFixed(1)}cm（限 ${cheaper.maxW}cm）`);
+      parts.push(`宽度超出 ${Math.round(overW * 10)}mm（限 ${cheaper.maxW}cm）`);
+      axes.push("宽度");
+      excessParts.push(`${Math.round(overW * 10)}mm`);
       if (overW >= maxCm) {
         maxCm = overW;
         primaryDim = "width";
       }
     }
     if (overL > 0) {
-      parts.push(`长度超出 ${overL.toFixed(1)}cm（限 ${cheaper.maxL}cm）`);
+      parts.push(`长度超出 ${Math.round(overL * 10)}mm（限 ${cheaper.maxL}cm）`);
+      axes.push("长度");
+      excessParts.push(`${Math.round(overL * 10)}mm`);
       if (overL >= maxCm) {
         maxCm = overL;
         primaryDim = "length";
@@ -316,62 +339,73 @@ export function getAmazonSizeTier(
     }
     if (overG > 0) {
       parts.push(`毛重超出 ${overG}g（限 ${cheaper.maxWeightG}g）`);
+      axes.push("毛重");
+      excessParts.push(`${overG}g`);
       if (!primaryDim) primaryDim = "weight";
     }
 
-    const candidate: SizeTierThresholdAlert = {
+    thresholdAlerts.push({
       targetTierCode: cheaper.code,
       targetTierLabel: cheaper.label,
       targetFee: cheaperFee,
       savingsAmount: savings,
+      ukSavingsGbp,
+      deSavingsEur,
+      axisLabel: axes.join("/"),
+      excessText: excessParts.join(" / "),
       currency,
       currencySymbol,
       exceededDimension: primaryDim,
       exceededByCm: maxCm > 0 ? maxCm : undefined,
       exceededByG: overG > 0 ? overG : undefined,
-      message: `距离「${cheaper.label}」仅${parts.join("且")}，压缩外包装即可每单省 ${currencySymbol}${savings.toFixed(2)}（FBA 从 ${currencySymbol}${currentFee.toFixed(2)} 降至 ${currencySymbol}${cheaperFee.toFixed(2)}）`,
-    };
-
-    // Prefer the highest-savings reachable target tier
-    if (
-      !thresholdAlert ||
-      candidate.savingsAmount > thresholdAlert.savingsAmount
-    ) {
-      thresholdAlert = candidate;
-    }
+      message: `距离「${cheaper.label}」仅${parts.join("、")}，压缩外包装单件可省 £${ukSavingsGbp.toFixed(
+        2
+      )}（英国）/ €${deSavingsEur.toFixed(2)}（德国）`,
+    });
   }
 
-  // Also check intra-tier weight-bracket compression (<= 30g over weight bracket in Small/Standard Parcel)
-  if (!thresholdAlert && matched.usesVolumetric && billableWeightG > 150) {
-    const brackets =
-      matched.code === "SMALL_PARCEL"
-        ? [150, 400, 900, 1400, 1900]
-        : matched.code === "STANDARD_PARCEL"
-        ? [150, 400, 900, 1400, 1900, 2900, 5900]
-        : [];
-    for (const limit of brackets) {
+  // 2) Intra-tier billable weight bracket downgrade check (excess <= 40g)
+  if (billableWeightG > 0 && matched.weightBrackets.length > 0) {
+    for (const limit of matched.weightBrackets) {
       const overG = billableWeightG - limit;
       if (overG > 0 && overG <= MAX_WEIGHT_TRIM_G) {
         const lowerFees = matched.calcFee(limit);
+        const ukSavingsGbp = Math.max(0, round2(fees.uk - lowerFees.uk));
+        const deSavingsEur = Math.max(0, round2(fees.de - lowerFees.de));
         const lowerFee = isDe ? lowerFees.de : lowerFees.uk;
-        const savings = round2(currentFee - lowerFee);
-        if (savings > 0.05) {
-          thresholdAlert = {
+        const savings = isDe ? deSavingsEur : ukSavingsGbp;
+
+        if (ukSavingsGbp > 0.05 || deSavingsEur > 0.05) {
+          thresholdAlerts.push({
             targetTierCode: matched.code,
             targetTierLabel: `${matched.label} (≤${limit}g 档)`,
             targetFee: lowerFee,
             savingsAmount: savings,
+            ukSavingsGbp,
+            deSavingsEur,
+            axisLabel: isVolumetricDominant ? "体积计费重" : "含包装毛重",
+            excessText: `${overG}g`,
             currency,
             currencySymbol,
             exceededDimension: "weight",
             exceededByG: overG,
-            message: `计费重（${billableWeightG}g）仅超出 ${limit}g 阶梯 ${overG}g，减重包材即可每单省 ${currencySymbol}${savings.toFixed(2)}`,
-          };
+            message: `${
+              isVolumetricDominant ? "体积计费重" : "计费重"
+            }（${billableWeightG}g）仅超出 ${limit}g 档位 ${overG}g，优化包材减重单件可省 £${ukSavingsGbp.toFixed(
+              2
+            )}（英国）/ €${deSavingsEur.toFixed(2)}（德国）`,
+          });
           break;
         }
       }
     }
   }
+
+  // Sort reachable alerts by combined dual-site savings descending
+  thresholdAlerts.sort(
+    (a, b) =>
+      b.ukSavingsGbp + b.deSavingsEur - (a.ukSavingsGbp + a.deSavingsEur)
+  );
 
   return {
     site,
@@ -390,7 +424,8 @@ export function getAmazonSizeTier(
     deFeeEur: fees.de,
     maxAllowedDimsCm: [matched.maxL, matched.maxW, matched.maxH],
     maxAllowedWeightG: matched.maxWeightG,
-    thresholdAlert,
+    thresholdAlert: thresholdAlerts[0] ?? null,
+    thresholdAlerts,
   };
 }
 

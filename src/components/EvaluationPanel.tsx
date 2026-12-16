@@ -13,8 +13,13 @@ import {
   PanelRightOpen,
   Ship,
   AlertTriangle,
+  ShieldAlert,
 } from "lucide-react";
-import type { EvaluationResult, ResearchStatus } from "@/lib/evaluation";
+import type {
+  EvaluationResult,
+  MarketplaceEvaluation,
+  ResearchStatus,
+} from "@/lib/evaluation";
 import { GradeBadge } from "./Badges";
 
 interface Props {
@@ -68,9 +73,37 @@ function ScoreBar({
   );
 }
 
+function miniGradeBadge(ev: MarketplaceEvaluation) {
+  if (ev.grade === "PENDING_COMPETITORS") {
+    return (
+      <span className="rounded border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-medium text-slate-500">
+        待补样本
+      </span>
+    );
+  }
+  if (ev.grade === "S") {
+    return (
+      <span className="rounded border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700">
+        S级 · {ev.rawScore}分
+      </span>
+    );
+  }
+  if (ev.grade === "A") {
+    return (
+      <span className="rounded border border-[#BFDBFE] bg-[#F0F7FF] px-1.5 py-0.5 text-[10px] font-semibold text-[#0071E3]">
+        A级 · {ev.rawScore}分
+      </span>
+    );
+  }
+  return (
+    <span className="rounded border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">
+      {ev.isGradeCapped ? `C熔断 · 原${ev.rawScore}分` : `C级 · ${ev.rawScore}分`}
+    </span>
+  );
+}
+
 export function EvaluationPanel({
   evaluation,
-  status,
   linkedSku,
   linkedProductId,
   approving,
@@ -81,11 +114,15 @@ export function EvaluationPanel({
   const {
     grade,
     totalScore,
+    rawScore,
     isVetoed,
     vetoReasons,
-    scores,
-    scoring4D,
-    onsite,
+    isGradeCapped,
+    capReasons,
+    strategyBadge,
+    scoring5D,
+    ukEvaluation,
+    deEvaluation,
     profit,
     seaFreight,
   } = evaluation;
@@ -109,9 +146,10 @@ export function EvaluationPanel({
     ? `待补充竞品 (${totalScore}分)`
     : isVetoed
     ? "0分 (淘汰)"
+    : isGradeCapped
+    ? `${totalScore}分 (C·熔断)`
     : `${totalScore}分 (${grade}级)`;
 
-  // Collapsed State: sleek floating capsule fixed at top-right right below sticky header bars
   if (!open) {
     return (
       <button
@@ -128,19 +166,26 @@ export function EvaluationPanel({
     );
   }
 
-  // Expanded State: true fixed floating panel (right-6 top-[124px] w-[360px]) with internal scroll
+  const allDimWarnings = [
+    ...scoring5D.demandCycle.warnings,
+    ...scoring5D.competitionEntry.warnings,
+    ...scoring5D.differentiationMoat.warnings,
+    ...scoring5D.profitRoi.warnings,
+    ...scoring5D.compliancePhysics.warnings,
+  ];
+
   return (
     <aside
       aria-label="总体选品评估报告"
-      className="fixed right-6 top-[168px] xl:top-[124px] z-30 w-[360px] max-w-[calc(100vw-2rem)]"
+      className="fixed right-6 top-[168px] xl:top-[124px] z-30 w-[372px] max-w-[calc(100vw-2rem)]"
     >
       <div className="max-h-[calc(100vh-190px)] xl:max-h-[calc(100vh-148px)] overflow-y-auto rounded-2xl border border-[#E5E7EB] bg-white p-5 shadow-[0_8px_30px_rgba(0,0,0,0.06)]">
-        {/* Clean Minimal Score Header + Collapse Button */}
+        {/* Header + Strategy Badge */}
         <div className="border-b border-[#E5E7EB] pb-4">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2 min-w-0">
               <span className="text-xs font-semibold text-[#111827] truncate">
-                总体选品评估报告
+                五维商业决策评估报告
               </span>
               <GradeBadge grade={grade} />
             </div>
@@ -155,119 +200,262 @@ export function EvaluationPanel({
             </button>
           </div>
 
+          {/* Launch Strategy Recommendation Pill */}
+          <div className="mt-2.5">
+            <span
+              className={`inline-flex items-center rounded-lg border px-2.5 py-1 text-[11px] font-semibold ${
+                isVetoed
+                  ? "border-red-200 bg-red-50 text-red-700"
+                  : isGradeCapped
+                  ? "border-amber-200 bg-amber-50 text-amber-800"
+                  : grade === "S" || grade === "A"
+                  ? "border-emerald-200 bg-emerald-50 text-emerald-800"
+                  : "border-[#E5E7EB] bg-[#F9FAFB] text-[#374151]"
+              }`}
+            >
+              {strategyBadge}
+            </span>
+          </div>
+
           {isPendingCompetitors ? (
-            <div className="mt-3.5">
+            <div className="mt-3">
               <div className="text-xl font-semibold tracking-tight text-[#475569]">
                 待补充竞品
               </div>
               <div className="mt-1 text-xs font-medium text-[#111827] tabular-nums">
-                周期与合规初筛 {totalScore} / 45 分
+                需求周期与合规初筛 {totalScore} / 35 分
               </div>
               <p className="mt-1 text-[11.5px] leading-relaxed text-[#6B7280]">
-                请在左侧「区块 B」通过 Chrome 插件推送或录入至少 1 条竞品，系统将自动计算最终 S/A/C 评级。
+                请在左侧区块 B 推送或录入至少 1 条竞品，系统将自动按 UK / DE 双站独立执行五维风控评估。
               </p>
             </div>
           ) : (
             <>
-              <div className="mt-3.5 flex items-baseline gap-1.5 tabular-nums">
+              <div className="mt-3 flex items-baseline gap-1.5 tabular-nums">
                 <span
                   className={`text-4xl font-semibold tracking-tight ${
-                    isVetoed ? "text-red-600" : "text-[#111827]"
+                    isVetoed
+                      ? "text-red-600"
+                      : isGradeCapped
+                      ? "text-amber-700"
+                      : "text-[#111827]"
                   }`}
                 >
                   {totalScore}
                 </span>
                 <span className="text-xs text-[#9CA3AF]">/ 100 分</span>
+                {isGradeCapped && (
+                  <span className="ml-1 rounded bg-amber-100 px-1.5 py-0.5 text-[10.5px] font-semibold text-amber-900">
+                    原{rawScore}分 · 熔断封顶C
+                  </span>
+                )}
               </div>
 
-              <div className="mt-1.5 text-xs font-semibold text-[#111827]">
+              <div className="mt-1 text-xs font-semibold text-[#111827]">
                 {evaluation.gradeLabel}
               </div>
-              <p className="mt-1 text-[11.5px] leading-relaxed text-[#6B7280]">
+              <p className="mt-0.5 text-[11.5px] leading-relaxed text-[#6B7280]">
                 {evaluation.actionAdvice}
               </p>
             </>
           )}
         </div>
 
-        {/* UK & DE Dual-Site Side-by-Side Independent Margin Comparison */}
+        {/* Commercial Risk-Control Grade Cap Banner */}
+        {!isPendingCompetitors && capReasons.length > 0 && (
+          <div className="mt-3.5 rounded-xl border border-amber-300/90 bg-amber-50/85 p-3">
+            <div className="flex items-center gap-1.5 text-xs font-semibold text-amber-900">
+              <ShieldAlert className="h-3.5 w-3.5 shrink-0 text-amber-700" />
+              <span>
+                商业风控熔断原因（原始 {rawScore} 分 → 触发站封顶 C 级）
+              </span>
+            </div>
+            <ul className="mt-1.5 space-y-1 text-[11px] text-amber-950/90 list-disc pl-4 leading-snug">
+              {capReasons.map((reason, idx) => (
+                <li key={idx}>{reason}</li>
+              ))}
+            </ul>
+            <p className="mt-2 border-t border-amber-200/80 pt-1.5 text-[10.5px] text-amber-900">
+              <strong>破局建议：</strong>优先核查按中位价售卖时的拿货价/包材降本空间，或在区块 B 沉淀差评痛点与防比价 Bundle 方案。
+            </p>
+          </div>
+        )}
+
+        {/* UK & DE Dual-Site Independent Rating & Stress Margin Cards */}
         <div className="mt-4">
           <div className="mb-2 flex items-center justify-between">
             <span className="text-xs font-medium text-[#6B7280]">
-              英德双站独立毛利率对比
+              英德双站独立评级与实战抗压
             </span>
-            <span className="text-[10.5px] text-[#9CA3AF]">实时联动 VAT</span>
+            <span className="text-[10.5px] text-[#9CA3AF]">
+              {profit.certAmortizationRmb > 0
+                ? `含认证摊销 ¥${profit.certAmortizationRmb}/件`
+                : "实时联动 VAT"}
+            </span>
           </div>
+
           <div className="grid grid-cols-2 gap-2 tabular-nums">
+            {/* UK Card */}
             <div
               className={`rounded-xl border p-2.5 ${
-                uk.marginWarning
-                  ? "border-red-200/80 bg-red-50/40"
+                uk.marginWarning || ukEvaluation.isGradeCapped
+                  ? "border-amber-200/90 bg-amber-50/30"
                   : "border-[#E5E7EB] bg-[#F9FAFB]"
               }`}
             >
-              <div className="flex items-center justify-between text-[10.5px] text-[#6B7280]">
-                <span>英国站 UK</span>
-                <span>20% VAT</span>
+              <div className="flex items-center justify-between gap-1">
+                <span className="text-[11px] font-semibold text-[#111827]">
+                  🇬🇧 UK
+                </span>
+                {miniGradeBadge(ukEvaluation)}
               </div>
-              <div
-                className={`mt-1 text-base font-semibold ${
-                  uk.marginWarning ? "text-red-600" : "text-[#111827]"
-                }`}
-              >
-                {uk.marginPct.toFixed(1)}%
+
+              <div className="mt-1.5 flex items-baseline justify-between">
+                <span
+                  className={`text-base font-semibold ${
+                    uk.marginWarning ? "text-red-600" : "text-[#111827]"
+                  }`}
+                >
+                  {uk.stressedMarginPct.toFixed(1)}%
+                </span>
+                <span className="text-[10.5px] text-[#6B7280]">
+                  ¥{uk.stressedNetProfitRmb.toFixed(1)}/件
+                </span>
               </div>
-              <div className="mt-0.5 text-[11px] text-[#6B7280]">
-                净利 ¥{uk.netProfitRmb.toFixed(1)} / 件
-              </div>
-              <div className="mt-1 border-t border-gray-200/80 pt-1 text-[10px] text-[#6B7280] space-y-0.5">
-                <div>
-                  保本价{" "}
+
+              <div className="mt-1.5 border-t border-gray-200/80 pt-1.5 text-[10px] text-[#4B5563] space-y-0.5">
+                <div className="flex justify-between">
+                  <span className="text-[#6B7280]">中位价 P50</span>
                   <strong className="text-[#111827]">
-                    {uk.breakEvenPrice > 0 ? `£${uk.breakEvenPrice.toFixed(2)}` : "--"}
+                    {uk.medianPrice !== null ? `£${uk.medianPrice.toFixed(2)}` : "--"}
                   </strong>
                 </div>
-                <div>
-                  ACOS红线{" "}
-                  <strong className="text-red-700">
-                    {uk.targetPrice > 0 ? `${uk.maxBreakEvenAcosPct.toFixed(1)}%` : "--"}
+                <div className="flex justify-between">
+                  <span className="text-[#6B7280]">中位价净利</span>
+                  <strong
+                    className={
+                      uk.marginAtMedianPct !== null && uk.marginAtMedianPct < 10
+                        ? "text-red-600"
+                        : "text-[#111827]"
+                    }
+                  >
+                    {uk.marginAtMedianPct !== null
+                      ? `${uk.marginAtMedianPct.toFixed(1)}%`
+                      : "--"}
+                  </strong>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-[#6B7280]">弱竞品 / P50评</span>
+                  <strong className="text-[#111827]">
+                    {ukEvaluation.weakCompetitorCount}条 /{" "}
+                    {ukEvaluation.medianReviewsCount}
+                  </strong>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-[#6B7280]">单件 ROI</span>
+                  <strong
+                    className={
+                      uk.unitRoiPct < 45 ? "text-amber-700" : "text-emerald-700"
+                    }
+                  >
+                    {uk.unitRoiPct.toFixed(0)}%
+                  </strong>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-[#6B7280]">保本 / ACOS</span>
+                  <strong className="text-[#111827]">
+                    {uk.breakEvenPrice > 0 ? `£${uk.breakEvenPrice.toFixed(1)}` : "--"}{" "}
+                    /{" "}
+                    <span
+                      className={
+                        uk.maxBreakEvenAcosPct < 22 ? "text-red-600" : "text-[#111827]"
+                      }
+                    >
+                      {uk.targetPrice > 0 ? `${uk.maxBreakEvenAcosPct.toFixed(0)}%` : "--"}
+                    </span>
                   </strong>
                 </div>
               </div>
             </div>
 
+            {/* DE Card */}
             <div
               className={`rounded-xl border p-2.5 ${
-                de.marginWarning
-                  ? "border-red-200/80 bg-red-50/40"
+                de.marginWarning || deEvaluation.isGradeCapped
+                  ? "border-amber-200/90 bg-amber-50/30"
                   : "border-[#E5E7EB] bg-[#F9FAFB]"
               }`}
             >
-              <div className="flex items-center justify-between text-[10.5px] text-[#6B7280]">
-                <span>德国站 DE</span>
-                <span>19% VAT</span>
+              <div className="flex items-center justify-between gap-1">
+                <span className="text-[11px] font-semibold text-[#111827]">
+                  🇩🇪 DE
+                </span>
+                {miniGradeBadge(deEvaluation)}
               </div>
-              <div
-                className={`mt-1 text-base font-semibold ${
-                  de.marginWarning ? "text-red-600" : "text-[#111827]"
-                }`}
-              >
-                {de.marginPct.toFixed(1)}%
+
+              <div className="mt-1.5 flex items-baseline justify-between">
+                <span
+                  className={`text-base font-semibold ${
+                    de.marginWarning ? "text-red-600" : "text-[#111827]"
+                  }`}
+                >
+                  {de.stressedMarginPct.toFixed(1)}%
+                </span>
+                <span className="text-[10.5px] text-[#6B7280]">
+                  ¥{de.stressedNetProfitRmb.toFixed(1)}/件
+                </span>
               </div>
-              <div className="mt-0.5 text-[11px] text-[#6B7280]">
-                净利 ¥{de.netProfitRmb.toFixed(1)} / 件
-              </div>
-              <div className="mt-1 border-t border-gray-200/80 pt-1 text-[10px] text-[#6B7280] space-y-0.5">
-                <div>
-                  保本价{" "}
+
+              <div className="mt-1.5 border-t border-gray-200/80 pt-1.5 text-[10px] text-[#4B5563] space-y-0.5">
+                <div className="flex justify-between">
+                  <span className="text-[#6B7280]">中位价 P50</span>
                   <strong className="text-[#111827]">
-                    {de.breakEvenPrice > 0 ? `€${de.breakEvenPrice.toFixed(2)}` : "--"}
+                    {de.medianPrice !== null ? `€${de.medianPrice.toFixed(2)}` : "--"}
                   </strong>
                 </div>
-                <div>
-                  ACOS红线{" "}
-                  <strong className="text-red-700">
-                    {de.targetPrice > 0 ? `${de.maxBreakEvenAcosPct.toFixed(1)}%` : "--"}
+                <div className="flex justify-between">
+                  <span className="text-[#6B7280]">中位价净利</span>
+                  <strong
+                    className={
+                      de.marginAtMedianPct !== null && de.marginAtMedianPct < 10
+                        ? "text-red-600"
+                        : "text-[#111827]"
+                    }
+                  >
+                    {de.marginAtMedianPct !== null
+                      ? `${de.marginAtMedianPct.toFixed(1)}%`
+                      : "--"}
+                  </strong>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-[#6B7280]">弱竞品 / P50评</span>
+                  <strong className="text-[#111827]">
+                    {deEvaluation.weakCompetitorCount}条 /{" "}
+                    {deEvaluation.medianReviewsCount}
+                  </strong>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-[#6B7280]">单件 ROI</span>
+                  <strong
+                    className={
+                      de.unitRoiPct < 45 ? "text-amber-700" : "text-emerald-700"
+                    }
+                  >
+                    {de.unitRoiPct.toFixed(0)}%
+                  </strong>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-[#6B7280]">保本 / ACOS</span>
+                  <strong className="text-[#111827]">
+                    {de.breakEvenPrice > 0 ? `€${de.breakEvenPrice.toFixed(1)}` : "--"}{" "}
+                    /{" "}
+                    <span
+                      className={
+                        de.maxBreakEvenAcosPct < 22 ? "text-red-600" : "text-[#111827]"
+                      }
+                    >
+                      {de.targetPrice > 0 ? `${de.maxBreakEvenAcosPct.toFixed(0)}%` : "--"}
+                    </span>
                   </strong>
                 </div>
               </div>
@@ -295,7 +483,7 @@ export function EvaluationPanel({
             <div className="mt-2 flex items-start gap-2 rounded-xl border border-amber-200/90 bg-amber-50/60 p-2.5 text-[11px] text-amber-900 tabular-nums">
               <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600" />
               <span className="leading-snug">
-                压寸至「{profit.fbaAnalysis.thresholdAlerts[0].targetTierLabel}」可省 £
+                压寸/减重至「{profit.fbaAnalysis.thresholdAlerts[0].targetTierLabel}」可省 £
                 {profit.fbaAnalysis.thresholdAlerts[0].ukSavingsGbp.toFixed(2)} / €
                 {profit.fbaAnalysis.thresholdAlerts[0].deSavingsEur.toFixed(2)}
               </span>
@@ -303,7 +491,7 @@ export function EvaluationPanel({
           )}
         </div>
 
-        {/* Veto Alert / Pre-check Reminder */}
+        {/* Veto Alert */}
         {isVetoed && (
           <div
             className={`mt-4 rounded-xl border p-3.5 ${
@@ -342,68 +530,69 @@ export function EvaluationPanel({
           </div>
         )}
 
-        {/* 100-Point 4D Sea-Freight Risk Score Breakdown (25 / 25 / 30 / 20) */}
-        <div className="mt-4 space-y-3.5">
+        {/* 100-Point 5D Commercial Score Breakdown (20 / 25 / 15 / 25 / 15) */}
+        <div className="mt-4 space-y-3">
           <div className="flex items-center justify-between">
             <span className="text-xs font-medium text-[#6B7280]">
-              英德海运风控 100 分明细
+              五维商业实战 100 分明细
               {isVetoed && !isPendingCompetitors ? "（解除否决后生效）" : ""}
             </span>
             <span className="text-[10.5px] tabular-nums text-[#9CA3AF]">
-              S≥80 · A 60-79 · C&lt;60
+              20 / 25 / 15 / 25 / 15
             </span>
           </div>
 
           <ScoreBar
-            label="周期确定性与海运窗口"
-            score={scoring4D.cycleSeaWindow.score}
-            max={25}
-            warn={scoring4D.shortTermFadPenalty > 0}
-            details={scoring4D.cycleSeaWindow.details}
+            label="市场需求与周期窗口"
+            score={scoring5D.demandCycle.score}
+            max={20}
+            warn={scoring5D.demandCycle.warnings.length > 0}
+            details={scoring5D.demandCycle.details}
           />
 
           <ScoreBar
-            label="供给壁垒与微创新空间"
-            score={scoring4D.supplyInnovation.score}
+            label="竞争格局与冷启动门槛"
+            score={scoring5D.competitionEntry.score}
             max={25}
             muted={isPendingCompetitors}
-            details={scoring4D.supplyInnovation.details}
+            warn={scoring5D.competitionEntry.warnings.length > 0 && scoring5D.competitionEntry.score <= 10}
+            details={scoring5D.competitionEntry.details}
           />
 
           <ScoreBar
-            label="泡重比与英德抗压利润"
-            score={scoring4D.profitVolumetric.score}
-            max={30}
-            warn={profit.marginWarning || scoring4D.seaFreightRatioWarning}
-            details={scoring4D.profitVolumetric.details}
+            label="差异化与微创新护城河"
+            score={scoring5D.differentiationMoat.score}
+            max={15}
+            muted={isPendingCompetitors}
+            warn={scoring5D.differentiationMoat.score <= 4}
+            details={scoring5D.differentiationMoat.details}
           />
 
           <ScoreBar
-            label="物理结构与英德合规安全"
-            score={scoring4D.complianceSafety.score}
-            max={20}
-            warn={scoring4D.complianceSafety.score < 14}
-            details={scoring4D.complianceSafety.details}
+            label="真实价格带利润与 ROI"
+            score={scoring5D.profitRoi.score}
+            max={25}
+            warn={profit.marginWarning || scoring5D.profitRoi.warnings.length > 0}
+            details={scoring5D.profitRoi.details}
           />
 
-          {/* Explicit Risk Alerts (Short-Term Fad / Sea-Freight Ratio >15% / High-Compliance Triggers) */}
-          {(scoring4D.shortTermFadPenalty > 0 ||
-            scoring4D.seaFreightRatioWarning ||
-            scoring4D.complianceRiskAlerts.length > 0) && (
+          <ScoreBar
+            label="物理属性与英德合规安全"
+            score={scoring5D.compliancePhysics.score}
+            max={15}
+            warn={scoring5D.compliancePhysics.score < 10}
+            details={scoring5D.compliancePhysics.details}
+          />
+
+          {allDimWarnings.length > 0 && (
             <div className="rounded-xl border border-amber-200/90 bg-amber-50/75 p-3 space-y-1">
               <div className="flex items-center gap-1.5 text-[11px] font-semibold text-amber-900">
                 <AlertTriangle className="h-3.5 w-3.5 text-amber-600 shrink-0" />
-                <span>海运与合规风控扣分提示</span>
+                <span>维度风险与扣分预警</span>
               </div>
               <ul className="space-y-1 text-[11px] text-amber-900/90 leading-snug list-disc pl-4">
-                {scoring4D.cycleSeaWindow.warnings.map((w, i) => (
-                  <li key={`cw-${i}`}>{w}</li>
-                ))}
-                {scoring4D.profitVolumetric.warnings.map((w, i) => (
-                  <li key={`pw-${i}`}>{w}</li>
-                ))}
-                {scoring4D.complianceRiskAlerts.map((w, i) => (
-                  <li key={`sw-${i}`}>{w}</li>
+                {allDimWarnings.slice(0, 6).map((w, i) => (
+                  <li key={`dw-${i}`}>{w}</li>
                 ))}
               </ul>
             </div>
@@ -477,9 +666,7 @@ export function EvaluationPanel({
                   : "bg-[#0071E3] text-white hover:bg-[#0077ED] cursor-pointer"
               }`}
             >
-              {approving ? (
-                <Loader2 className="h-4 w-4 animate-spin" />
-              ) : null}
+              {approving ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
               <span>
                 {approving
                   ? "正在写入商品中心..."

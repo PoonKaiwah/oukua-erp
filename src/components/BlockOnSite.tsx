@@ -1605,42 +1605,57 @@ export function BlockOnSite({
           </div>
         </div>
 
-        {/* Card 4: Recent 180-day New Listings & Hot New Listing Friendliness */}
+        {/* Card 4: Recent 180-day New Listings & Weak Competitor Vulnerabilities */}
         <div
           className={`rounded-xl border p-4 tabular-nums ${
-            activeMetrics.hasHotNewListing
+            activeMetrics.weakCompetitorCount >= 2 || activeMetrics.hasHotNewListing
               ? "border-emerald-200/80 bg-emerald-50/50"
               : "border-[#E5E7EB] bg-[#F9FAFB]"
           }`}
         >
           <div className="flex items-center justify-between text-[11px] font-medium text-[#6B7280]">
-            <span>{scopePrefix}近 180 天新品机会</span>
+            <span>{scopePrefix}弱竞品漏洞 &amp; 新品</span>
             <span className="rounded border border-[#E5E7EB] bg-white px-1.5 py-0.5 text-[10px] font-medium text-[#374151]">
               新品 {activeMetrics.recent180dCount} 条
             </span>
           </div>
-          <div className="mt-2 flex items-center gap-1.5">
-            {activeMetrics.hasHotNewListing ? (
-              <>
+          <div className="mt-2 flex flex-wrap items-center gap-x-2.5 gap-y-1">
+            <span
+              className={`inline-flex items-center gap-1 text-base font-semibold ${
+                activeMetrics.weakCompetitorCount >= 2
+                  ? "text-emerald-800"
+                  : activeMetrics.weakCompetitorCount === 1
+                  ? "text-[#111827]"
+                  : "text-[#6B7280]"
+              }`}
+            >
+              {activeMetrics.weakCompetitorCount >= 2 && (
                 <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" />
-                <span className="text-base font-semibold text-emerald-800">
-                  高销新品 {activeMetrics.hotNewListings.length} 条
-                </span>
-              </>
-            ) : (
-              <span className="text-base font-semibold text-[#374151]">
-                {activeMetrics.sampleCount === 0
-                  ? "待采集数据"
-                  : activeMetrics.recent180dCount > 0
-                  ? `新品 ${activeMetrics.recent180dCount} 条（均<300单）`
-                  : "暂无近 180 天新品"}
+              )}
+              <span>弱竞品漏洞 {activeMetrics.weakCompetitorCount} 条</span>
+            </span>
+            {activeMetrics.hasHotNewListing && (
+              <span className="rounded bg-emerald-100/80 px-1.5 py-0.5 text-[10.5px] font-medium text-emerald-800">
+                高销新品 {activeMetrics.hotNewListings.length}
               </span>
             )}
           </div>
           <div className="mt-1 truncate text-[11px] text-[#6B7280]">
-            {activeMetrics.hasHotNewListing
-              ? `${activeMetrics.hotNewListings[0].brand} · ${activeMetrics.hotNewListings[0].monthlySales}件/月`
-              : "近 180 天且月销≥300 可获 +15 分"}
+            {activeMetrics.weakCompetitors.length > 0 ? (
+              <span>
+                代表 ASIN{" "}
+                <strong className="font-mono text-[#111827]">
+                  {activeMetrics.weakCompetitors[0].asin}
+                </strong>{" "}
+                ({activeMetrics.weakCompetitors[0].reviewsCount}评 ·{" "}
+                {activeMetrics.weakCompetitors[0].rating}★ ·{" "}
+                {activeMetrics.weakCompetitors[0].monthlySales}/月)
+              </span>
+            ) : activeMetrics.sampleCount === 0 ? (
+              "待采集数据（<50评或<4.2★且月销≥100）"
+            ) : (
+              `评论 P50: ${activeMetrics.medianReviewsCount} 条 · 暂无明显弱竞品漏洞`
+            )}
           </div>
         </div>
       </div>

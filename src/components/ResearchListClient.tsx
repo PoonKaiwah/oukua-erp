@@ -678,18 +678,58 @@ export function ResearchListClient({ initialItems }: Props) {
                         />
                         {isPending ? (
                           <div className="mt-1 text-[11px] text-[#6B7280] tabular-nums">
-                            站外初筛 {ev.scores.offsiteTotal}/35分
+                            初筛 {ev.totalScore}/35分
                           </div>
                         ) : (
-                          ev.isVetoed && (
-                            <div className="mt-1 text-[11px] text-red-600 max-w-[190px] truncate">
-                              {ev.vetoReasons[0]}
+                          <div className="mt-1 space-y-0.5">
+                            <div className="flex flex-wrap items-center gap-1 text-[10px] tabular-nums">
+                              <span
+                                className={`rounded border px-1.5 py-0.5 font-medium ${
+                                  ev.ukEvaluation?.grade === "S"
+                                    ? "border-emerald-200 bg-emerald-50 text-emerald-700"
+                                    : ev.ukEvaluation?.grade === "A"
+                                    ? "border-[#BFDBFE] bg-[#F0F7FF] text-[#0071E3]"
+                                    : ev.ukEvaluation?.grade === "C"
+                                    ? "border-amber-200 bg-amber-50 text-amber-800"
+                                    : "border-[#E5E7EB] bg-[#F9FAFB] text-[#6B7280]"
+                                }`}
+                              >
+                                UK{" "}
+                                {ev.ukEvaluation?.grade === "PENDING_COMPETITORS"
+                                  ? "待采"
+                                  : ev.ukEvaluation?.isGradeCapped
+                                  ? "C·熔断"
+                                  : `${ev.ukEvaluation?.grade}级`}
+                              </span>
+                              <span
+                                className={`rounded border px-1.5 py-0.5 font-medium ${
+                                  ev.deEvaluation?.grade === "S"
+                                    ? "border-emerald-200 bg-emerald-50 text-emerald-700"
+                                    : ev.deEvaluation?.grade === "A"
+                                    ? "border-[#BFDBFE] bg-[#F0F7FF] text-[#0071E3]"
+                                    : ev.deEvaluation?.grade === "C"
+                                    ? "border-amber-200 bg-amber-50 text-amber-800"
+                                    : "border-[#E5E7EB] bg-[#F9FAFB] text-[#6B7280]"
+                                }`}
+                              >
+                                DE{" "}
+                                {ev.deEvaluation?.grade === "PENDING_COMPETITORS"
+                                  ? "待采"
+                                  : ev.deEvaluation?.isGradeCapped
+                                  ? "C·熔断"
+                                  : `${ev.deEvaluation?.grade}级`}
+                              </span>
                             </div>
-                          )
+                            {ev.isVetoed && (
+                              <div className="text-[11px] text-red-600 max-w-[190px] truncate">
+                                {ev.vetoReasons[0]}
+                              </div>
+                            )}
+                          </div>
                         )}
                       </td>
 
-                      {/* UK & DE Side-by-Side Independent Margin Comparison */}
+                      {/* UK & DE Side-by-Side Independent Margin + Median-Price Stress Margin */}
                       <td className="px-4 py-4 whitespace-nowrap tabular-nums">
                         <div className="flex flex-col gap-1 text-xs">
                           <div className="flex items-center gap-1.5">
@@ -708,12 +748,18 @@ export function ResearchListClient({ initialItems }: Props) {
                             <span className="text-[#6B7280]">
                               (¥{Math.round(uk.netProfitRmb)})
                             </span>
-                            {!uk.marginWarning &&
-                              uk.marginPct > de.marginPct + 1 && (
-                                <span className="rounded bg-emerald-50 px-1 py-0.5 text-[10px] font-medium text-emerald-700">
-                                  优
-                                </span>
-                              )}
+                            {uk.marginAtMedianPct !== null && (
+                              <span
+                                title={`按竞品 P50 中位价 £${uk.medianPrice?.toFixed(2)} 销售时真实净利率`}
+                                className={`rounded px-1 py-0.5 text-[10px] font-medium ${
+                                  uk.marginAtMedianPct < 10
+                                    ? "bg-red-50 text-red-600"
+                                    : "bg-[#F3F4F6] text-[#4B5563]"
+                                }`}
+                              >
+                                中位 {uk.marginAtMedianPct.toFixed(0)}%
+                              </span>
+                            )}
                           </div>
                           <div className="flex items-center gap-1.5">
                             <span className="w-6 text-[11px] font-semibold text-[#6B7280]">
@@ -731,12 +777,18 @@ export function ResearchListClient({ initialItems }: Props) {
                             <span className="text-[#6B7280]">
                               (¥{Math.round(de.netProfitRmb)})
                             </span>
-                            {!de.marginWarning &&
-                              de.marginPct > uk.marginPct + 1 && (
-                                <span className="rounded bg-emerald-50 px-1 py-0.5 text-[10px] font-medium text-emerald-700">
-                                  优
-                                </span>
-                              )}
+                            {de.marginAtMedianPct !== null && (
+                              <span
+                                title={`按竞品 P50 中位价 €${de.medianPrice?.toFixed(2)} 销售时真实净利率`}
+                                className={`rounded px-1 py-0.5 text-[10px] font-medium ${
+                                  de.marginAtMedianPct < 10
+                                    ? "bg-red-50 text-red-600"
+                                    : "bg-[#F3F4F6] text-[#4B5563]"
+                                }`}
+                              >
+                                中位 {de.marginAtMedianPct.toFixed(0)}%
+                              </span>
+                            )}
                           </div>
                         </div>
                       </td>
@@ -840,14 +892,34 @@ export function ResearchListClient({ initialItems }: Props) {
                     </div>
                   </div>
 
-                  <div className="mt-4 flex flex-wrap items-center gap-2">
+                  <div className="mt-4 flex flex-wrap items-center gap-1.5">
                     <GradeBadge
                       grade={ev.grade as EvaluationGrade}
                       score={ev.totalScore}
                     />
+                    {!isPending && (
+                      <>
+                        <span className="rounded border border-[#E5E7EB] bg-[#F9FAFB] px-1.5 py-0.5 text-[10.5px] font-medium text-[#374151] tabular-nums">
+                          UK{" "}
+                          {ev.ukEvaluation?.grade === "PENDING_COMPETITORS"
+                            ? "待采"
+                            : ev.ukEvaluation?.isGradeCapped
+                            ? "C·熔断"
+                            : `${ev.ukEvaluation?.grade}级`}
+                        </span>
+                        <span className="rounded border border-[#E5E7EB] bg-[#F9FAFB] px-1.5 py-0.5 text-[10.5px] font-medium text-[#374151] tabular-nums">
+                          DE{" "}
+                          {ev.deEvaluation?.grade === "PENDING_COMPETITORS"
+                            ? "待采"
+                            : ev.deEvaluation?.isGradeCapped
+                            ? "C·熔断"
+                            : `${ev.deEvaluation?.grade}级`}
+                        </span>
+                      </>
+                    )}
                     {isPending && (
                       <span className="text-[11px] text-[#6B7280] tabular-nums">
-                        站外初筛 {ev.scores.offsiteTotal}/35分
+                        初筛 {ev.totalScore}/35分
                       </span>
                     )}
                     {item.product && (
@@ -863,7 +935,7 @@ export function ResearchListClient({ initialItems }: Props) {
                     )}
                   </div>
 
-                  {/* Dual-site Profit Side-by-Side Comparison */}
+                  {/* Dual-site Profit & Median-Price Stress Margin */}
                   <div className="mt-4 grid grid-cols-2 gap-2.5 rounded-xl border border-[#E5E7EB] bg-[#F9FAFB] p-3.5 tabular-nums">
                     <div>
                       <div className="text-[11px] text-[#6B7280]">
@@ -879,6 +951,20 @@ export function ResearchListClient({ initialItems }: Props) {
                           (¥{Math.round(uk.netProfitRmb)})
                         </span>
                       </div>
+                      {uk.marginAtMedianPct !== null && (
+                        <div className="mt-0.5 text-[10.5px] text-[#6B7280]">
+                          中位价净利{" "}
+                          <strong
+                            className={
+                              uk.marginAtMedianPct < 10
+                                ? "text-red-600"
+                                : "text-[#374151]"
+                            }
+                          >
+                            {uk.marginAtMedianPct.toFixed(1)}%
+                          </strong>
+                        </div>
+                      )}
                     </div>
                     <div className="border-l border-[#E5E7EB] pl-3">
                       <div className="text-[11px] text-[#6B7280]">
@@ -894,6 +980,20 @@ export function ResearchListClient({ initialItems }: Props) {
                           (¥{Math.round(de.netProfitRmb)})
                         </span>
                       </div>
+                      {de.marginAtMedianPct !== null && (
+                        <div className="mt-0.5 text-[10.5px] text-[#6B7280]">
+                          中位价净利{" "}
+                          <strong
+                            className={
+                              de.marginAtMedianPct < 10
+                                ? "text-red-600"
+                                : "text-[#374151]"
+                            }
+                          >
+                            {de.marginAtMedianPct.toFixed(1)}%
+                          </strong>
+                        </div>
+                      )}
                     </div>
                   </div>
                 </div>
