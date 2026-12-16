@@ -1,0 +1,490 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model AppSetting {
+  key       String   @id
+  value     String   @default("")
+  updatedAt DateTime @updatedAt
+
+  @@map("app_settings")
+}
+
+model ProductResearch {
+  id                  String   @id @default(cuid())
+  isDemo              Boolean  @default(false)
+  name                String
+  imageUrl            String   @default("")
+  targetSite          String   @default("UK_DE") // UK | DE | UK_DE
+  status              String   @default("RESEARCHING") // RESEARCHING | SAMPLED | APPROVED | REJECTED
+  dataOrigin          String   @default("手动调研") // 站外雷达 | 大盘导入 | 手动调研
+  fbaSizeTier         String   @default("") // 包装尺寸分段（如 小包裹 / 大号信封）
+
+  // 区块 A：站外数据分析
+  ukKeyword           String   @default("")
+  deKeyword           String   @default("")
+  trendStatus         String   @default("STEADY") // RISING | STEADY | SEASONAL | DECLINING
+  peakMonths          String   @default("")
+  daysToPeak          Int?
+  offsiteSources      String   @default("[]") // JSON array string
+  offsiteMaxPriceGbp  Float?
+  offsiteMaxPriceEur  Float?
+  offsiteNotes        String   @default("")
+  trendDataJson       String   @default("") // JSON serialized TrendDataset (from CSV or Local Scraper / SearchApi)
+  trendFiveYearClass  String   @default("") // CONFIRMED_SEASONAL | EVERGREEN_RESILIENT | SHORT_TERM_FAD | ""
+  ukReturnRatePct     Float    @default(5)  // 类目退货率 UK (%)
+  deReturnRatePct     Float    @default(10) // 类目退货率 DE (%)
+  usValidated         Boolean  @default(false) // 北美 US 已验证热销
+  usTrendSummary      String   @default("") // 北美 US 趋势校验摘要
+  complianceVacuumFlag Boolean @default(false) // 合规洗牌真空机会标记
+
+  // 区块 B：站内数据分析与 VOC 差评微创新评估
+  painPoints              String   @default("")
+  vocRawReviewsText       String   @default("")
+  aiMarketSummary         String   @default("")
+  aiPackagingAdviceJson   String   @default("[]")
+  aiCompliancePrecheckJson String  @default("[]")
+  aiBundleSchemesJson     String   @default("[]") // 差评痛点归类 + 2 套防比价 Bundle 方案 JSON
+
+  // 区块 C：供应链询价、海运倒推排期与英德利润测算
+  sourcingUrl          String  @default("")
+  purchasePriceRmb     Float   @default(0)
+  packagingCostRmb     Float   @default(2.5)
+  qcLaborCostRmb       Float   @default(1.2)
+  lengthCm             Float   @default(0)
+  widthCm              Float   @default(0)
+  heightCm             Float   @default(0)
+  weightG              Float   @default(0)
+  shippingRateRmbPerKg Float   @default(18)
+  airFreightRateRmbPerKg Float @default(48) // 150件空派测款运费单价 (RMB/kg)
+  peakSeasonStartDate  String  @default("") // YYYY-MM-DD 目标旺季首日
+  supplierLeadTimeDays Int     @default(7)  // 1688 预计交期（天）
+  ukTargetPriceGbp     Float   @default(0)
+  ukExchangeRate       Float   @default(9.2)
+  deTargetPriceEur     Float   @default(0)
+  deExchangeRate       Float   @default(7.8)
+  commissionRate       Float   @default(15)
+  ukFbaFeeGbp          Float   @default(0)
+  deFbaFeeEur          Float   @default(0)
+  fbaFeeAutoSync       Boolean @default(true)
+  adRate               Float   @default(12)
+
+  // 区块 D：英德合规初筛与产品物理属性快筛
+  attrHasBattery       Boolean  @default(false)
+  attrFoodOrChild      Boolean  @default(false)
+  attrHasBrandOrDesign Boolean  @default(false)
+  patentChecked        Boolean  @default(false)
+  ukcaChecked          Boolean  @default(false)
+  ceEprChecked         Boolean  @default(false)
+
+  // 评估缓存字段（便于首页列表快速检索、筛选与持久化同步）
+  totalScore          Int      @default(0)
+  grade               String   @default("VETO") // S | A | C | VETO | PENDING_COMPETITORS
+  estimatedMarginPct  Float    @default(0)
+  ukMarginPct         Float    @default(0)
+  deMarginPct         Float    @default(0)
+  ukNetProfitRmb      Float    @default(0)
+  deNetProfitRmb      Float    @default(0)
+  competitorCount     Int      @default(0)
+  top3MonopolyPct     Float    @default(0)
+  isVetoed            Boolean  @default(false)
+  vetoReasons         String   @default("[]")
+
+  competitors         Competitor[]
+  vocReviews          VocReview[]
+  product             Product?
+
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
+
+  @@map("product_researches")
+}
+
+model Competitor {
+  id            String          @id @default(cuid())
+  researchId    String
+  research      ProductResearch @relation(fields: [researchId], references: [id], onDelete: Cascade)
+
+  site          String          @default("UK") // UK | DE
+  asin          String
+  brand         String
+  title         String
+  imageUrl      String          @default("")
+  price         Float           @default(0)
+  currency      String          @default("GBP") // GBP | EUR
+  monthlySales  Int             @default(0)
+  reviewsCount  Int             @default(0)
+  rating        Float           @default(0)
+  sellersCount  Int             @default(1)
+  fbaFee        Float           @default(0)
+  weightG       Float           @default(0)
+  lengthCm      Float           @default(0)
+  widthCm       Float           @default(0)
+  heightCm      Float           @default(0)
+  listingDate        String          @default("") // YYYY-MM-DD
+  daysSinceLaunch    Int?            // 上架天数
+  subCategory        String          @default("") // 所属小类目
+  bsrRank            Int?            // 小类目 BSR 排名
+  salesGrowthRatePct Float?          // 销量环比增长率 (%)
+  sizeTier           String          @default("") // 包装尺寸分段
+  cycleType          String          @default("") // EVERGREEN | FORWARD_SEASONAL | OVERDUE_SEASONAL
+  cycleBadge         String          @default("") // 周期属性胶囊文案
+  monthlyNewReviews  Int             @default(0) // 月新增评分数
+  variationCount     Int             @default(1) // 变体数
+  sellerOrigin       String          @default("") // 卖家所属地（如 CN / UK / DE）
+  listingBadges      String          @default("[]") // JSON: Best Seller / Amazon's Choice / New Release / Prime / A+ / Video / SP广告
+  bulletPoints       String          @default("") // 亮点文本
+  techSpecs          String          @default("") // 详细参数文本
+  criticalReviewsJson String         @default("[]") // 前20条 1-3 星差评文本数组 JSON
+
+  createdAt         DateTime        @default(now())
+
+  @@unique([researchId, site, asin])
+  @@map("competitors")
+}
+
+// 本地 SKU 主档表（商品与包材中心）
+model Product {
+  id                   String               @id @default(cuid())
+  localSku             String               @unique
+  selectionId          String?              @unique
+  selection            ProductResearch?     @relation(fields: [selectionId], references: [id], onDelete: SetNull)
+
+  nameCn               String
+  nameEn               String?
+  imageUrl             String?
+  status               String               @default("PREPARING") // PREPARING | ACTIVE | CLEARANCE | DISCONTINUED
+
+  // 自包装与物流参数
+  netWeightG           Float?
+  packageLengthCm      Float?
+  packageWidthCm       Float?
+  packageHeightCm      Float?
+  grossWeightG         Float?
+  packagingNote        String?
+  fnskuFileUrl         String?
+
+  // 供应链与排期基准
+  sourcingUrl          String?
+  defaultPurchasePrice Float?
+  moq                  Int?
+  estimatedHeadFreight Float?
+  qcLaborCostRmb       Float?               @default(1.2)
+  supplierLeadTimeDays Int?                 @default(7)
+  peakSeasonStartDate  String?              // YYYY-MM-DD 目标旺季首日
+
+  // 英德定价与库存快照（用于三档压力测算与补货调度）
+  ukSellingPriceGbp    Float?
+  deSellingPriceEur    Float?
+  ukFbaStock           Int?                 @default(0)
+  deFbaStock           Int?                 @default(0)
+  ukDailySales         Float?               @default(0)
+  deDailySales         Float?               @default(0)
+
+  // 英德报关与合规
+  customsNameCn        String?
+  customsNameEn        String?
+  hsCode               String?
+  declaredValueUsd     Float?
+  complianceFlags      String?              @default("[]") // JSON array: CE | UKCA | DE_PACKAGING_LUCID | WEEE | BATTERY | EU_UK_REP
+
+  // 运营资产沉淀（继承自选品模块）
+  keywordsUk           String?
+  keywordsDe           String?
+  painPointsNote       String?
+
+  mappings             MarketplaceMapping[]
+  packagingBomItems    PackagingBomItem[]
+  complianceChecklists ComplianceChecklist[]
+  vocReviews           VocReview[]
+  shipmentBatchItems   SeaFreightBatchItem[]
+  dailyMetrics         DailyPerformanceMetric[]
+  adRecommendations    AdReviewSuggestion[]
+
+  createdAt            DateTime             @default(now())
+  updatedAt            DateTime             @updatedAt
+
+  @@map("products")
+}
+
+// 包材 BOM 关联表（1 对多，汇总单品包材成本并计入 Landed Cost）
+model PackagingBomItem {
+  id              String   @id @default(cuid())
+  productId       String
+  product         Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  materialName    String   // 飞机盒 / 气泡袋 / FNSKU 标签 / 原产地标 / 欧代英代贴纸等
+  specNote        String?  // 规格尺寸备注
+  quantityPerUnit Float    @default(1) // 单耗数量
+  unitPriceRmb    Float    @default(0) // 单价 RMB
+  supplierNote    String?
+
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@index([productId])
+  @@map("packaging_bom_items")
+}
+
+// 英德合规核查表（严格区分法定硬性 STATUTORY 与 AI 辅助建议 AI_SUGGESTED）
+model ComplianceChecklist {
+  id              String   @id @default(cuid())
+  productId       String
+  product         Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  marketplace     String   // UK | DE | BOTH
+  itemCode        String   // UKCA | UK_REP | UK_PLUG_BATTERY | DE_VERPACKG | DE_WEEE | DE_PPWR | DE_CE | EU_REP
+  title           String
+  requirementType String   @default("STATUTORY") // STATUTORY | AI_SUGGESTED
+  status          String   @default("PENDING") // PENDING | IN_PROGRESS | COMPLETED | NOT_APPLICABLE
+  evidenceNote    String?
+  evidenceFileUrl String?
+
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@unique([productId, marketplace, itemCode])
+  @@index([productId])
+  @@map("compliance_checklists")
+}
+
+// 英德平台 SKU 映射表（1 对多）
+model MarketplaceMapping {
+  id            String   @id @default(cuid())
+  productId     String
+  product       Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  marketplace   String   // UK | DE
+  storeName     String   @default("默认主店铺")
+  msku          String
+  fnsku         String?
+  asin          String?
+  sellingPrice  Float?   // UK: GBP, DE: EUR
+  listingStatus String   @default("PENDING") // PENDING | ACTIVE | INACTIVE
+
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  @@unique([storeName, marketplace, msku])
+  @@index([productId, marketplace])
+  @@map("marketplace_mappings")
+}
+
+// 运营工作台 Tab 1：开店与合规筹备里程碑清单
+model AccountReadinessTask {
+  id              String    @id @default(cuid())
+  code            String    @unique
+  category        String    // STORE | TAX | EPR | REP | FINANCE
+  marketplace     String    @default("BOTH") // UK | DE | BOTH
+  title           String
+  description     String    @default("")
+  requirementType String    @default("STATUTORY") // STATUTORY | AI_SUGGESTED
+  completed       Boolean   @default(false)
+  completedAt     DateTime?
+  note            String    @default("")
+  sortOrder       Int       @default(0)
+
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  @@map("account_readiness_tasks")
+}
+
+// 运营工作台 Tab 2：竞品/自家 1-3 星差评库（支持 Chrome 插件 /api/extension/reviews 推送或手动粘贴）
+model VocReview {
+  id          String           @id @default(cuid())
+  productId   String?
+  product     Product?         @relation(fields: [productId], references: [id], onDelete: SetNull)
+  researchId  String?
+  research    ProductResearch? @relation(fields: [researchId], references: [id], onDelete: SetNull)
+
+  marketplace String   @default("UK") // UK | DE
+  asin        String   @default("")
+  rating      Int      @default(2) // 1 | 2 | 3
+  title       String   @default("")
+  content     String
+  source      String   @default("MANUAL") // EXTENSION | MANUAL
+  category    String   @default("UNCLASSIFIED") // DAMAGE | MISSING_PARTS | MANUAL_CONFUSION | SIZE_DEVIATION | OTHER | UNCLASSIFIED
+  aiSummary   String   @default("")
+
+  createdAt   DateTime @default(now())
+
+  @@index([productId, marketplace])
+  @@index([researchId, marketplace])
+  @@map("voc_reviews")
+}
+
+// 运营工作台 Tab 2：VOC AI 归类与自包装改款分析报告
+model VocAnalysisReport {
+  id                        String    @id @default(cuid())
+  productId                 String?
+  marketplace               String    @default("UK_DE")
+  reviewCount               Int       @default(0)
+  categoryBreakdownJson     String    @default("{}")
+  packagingImprovementsJson String    @default("[]")
+  ukBulletsJson             String    @default("[]")
+  deBulletsJson             String    @default("[]")
+  modelUsed                 String    @default("")
+  syncedToProductAt         DateTime?
+
+  createdAt                 DateTime  @default(now())
+
+  @@index([productId])
+  @@map("voc_analysis_reports")
+}
+
+// 运营工作台 Tab 3：海运头程批次与计费重分摊
+model SeaFreightBatch {
+  id                   String                @id @default(cuid())
+  batchCode            String                @unique
+  marketplace          String                // UK | DE
+  carrierName          String                @default("海运普船专线")
+  freightRateRmbPerKg  Float                 @default(18)
+  extraFeeRmb          Float                 @default(0)
+  departureDate        String                @default("")
+  estimatedTransitDays Int                   @default(38) // UK 默认 38 天，DE 默认 42 天
+  fbaBufferDays        Int                   @default(14)
+  status               String                @default("PLANNING") // PLANNING | IN_TRANSIT | ARRIVED
+  note                 String                @default("")
+
+  items                SeaFreightBatchItem[]
+
+  createdAt            DateTime              @default(now())
+  updatedAt            DateTime              @updatedAt
+
+  @@map("sea_freight_batches")
+}
+
+model SeaFreightBatchItem {
+  id                       String          @id @default(cuid())
+  batchId                  String
+  batch                    SeaFreightBatch @relation(fields: [batchId], references: [id], onDelete: Cascade)
+  productId                String
+  product                  Product         @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  quantity                 Int             @default(100)
+  unitChargeableWeightKg   Float           @default(0)
+  totalChargeableWeightKg  Float           @default(0)
+  allocatedUnitFreightRmb  Float           @default(0)
+  allocatedTotalFreightRmb Float           @default(0)
+
+  createdAt                DateTime        @default(now())
+
+  @@index([batchId])
+  @@index([productId])
+  @@map("sea_freight_batch_items")
+}
+
+// 运营工作台 Tab 4：每日站点销量、广告花费与退货复盘
+model DailyPerformanceMetric {
+  id          String   @id @default(cuid())
+  date        String   // YYYY-MM-DD
+  marketplace String   // UK | DE
+  productId   String
+  product     Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  msku        String   @default("")
+  unitsSold   Int      @default(0)
+  revenue     Float    @default(0) // UK: GBP, DE: EUR
+  adSpend     Float    @default(0) // UK: GBP, DE: EUR
+  returnUnits Int      @default(0)
+
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@unique([date, marketplace, productId])
+  @@index([productId, date])
+  @@map("daily_performance_metrics")
+}
+
+// 运营工作台 Tab 4：人工确认闸门广告与库存风控建议（Human-in-the-Loop，不自动执行外部变更）
+model AdReviewSuggestion {
+  id                String    @id @default(cuid())
+  productId         String
+  product           Product   @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  marketplace       String    // UK | DE
+  severity          String    @default("WARNING") // CRITICAL | WARNING | INFO
+  triggerType       String    // ACOS_OVER_REDLINE | LOW_STOCK_HIGH_SPEND | HIGH_RETURN_RATE
+  title             String
+  evidenceText      String
+  recommendedAction String
+  status            String    @default("PENDING") // PENDING | ACCEPTED | IGNORED
+  reviewedAt        DateTime?
+
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  @@index([productId, status])
+  @@map("ad_review_suggestions")
+}
+
+// 本地前瞻选品灵感池（自动沉淀 AI 推演与周期图谱词条，按 英文核心词 + 目标销售月份 去重）
+model InspirationIdea {
+  id                      String   @id @default(cuid())
+  ukTermKey               String
+  targetSalesMonthsKey    String
+  ukTerm                  String
+  deTerm                  String   @default("")
+  zhTitle                 String
+  termIntent              String   @default("PAIN_SCENE")
+  market                  String   @default("UK_DE")
+  category                String   @default("HOME_LIVING")
+  heatIndex               Int      @default(85)
+  ukHeatIndex             Int      @default(85)
+  deHeatIndex             Int      @default(85)
+  surgePct                Int      @default(300)
+  volumeLabel             String   @default("150K+ 季搜")
+  trendStatus             String   @default("SEASONAL")
+  peakMonths              String   @default("")
+  targetSalesMonths       String   @default("")
+  latestShipMonth         String   @default("")
+  cycleType               String   @default("SEASONAL")
+  cycleBadge              String   @default("")
+  historicalRiseLogic     String   @default("")
+  contextNote             String   @default("")
+  recommendedProductsJson String   @default("[]")
+
+  originType              String   @default("builtin") // gemini | openai | custom | builtin
+  originBadge             String   @default("内置周期库")
+  originModel             String   @default("")
+
+  createdAt               DateTime @default(now())
+  updatedAt               DateTime @updatedAt
+
+  @@unique([ukTermKey, targetSalesMonthsKey])
+  @@map("inspiration_ideas")
+}
+
+// SearchApi.io 本地 SQLite 24 小时查询缓存（调试刷新命中缓存 0 额度消耗）
+model SearchApiCache {
+  id           String   @id @default(cuid())
+  cacheKey     String   @unique
+  engine       String
+  querySummary String   @default("")
+  payloadJson  String
+  expiresAt    DateTime
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  @@index([engine, expiresAt])
+  @@map("search_api_cache")
+}
+
+// 全站英文/德文自动中文翻译永久缓存表
+model TranslationCache {
+  id         String   @id @default(cuid())
+  hash       String   @unique
+  sourceText String
+  sourceLang String   @default("auto") // en | de | auto
+  zhText     String
+  createdAt  DateTime @default(now())
+
+  @@index([sourceLang])
+  @@map("translation_cache")
+}

@@ -1,0 +1,403 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>欧跨 ERP · 英德站竞品采集助手</title>
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      width: 380px;
+      background-color: #f9fafb;
+      color: #111827;
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Helvetica Neue", Arial, sans-serif;
+      font-size: 13px;
+      line-height: 1.45;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .tabular {
+      font-variant-numeric: tabular-nums;
+    }
+
+    .header {
+      background: #ffffff;
+      border-bottom: 1px solid #e5e7eb;
+      padding: 12px 16px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .brand-mark {
+      width: 24px;
+      height: 24px;
+      border-radius: 6px;
+      background: #111827;
+      color: #ffffff;
+      font-size: 12px;
+      font-weight: 700;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      letter-spacing: -0.02em;
+    }
+
+    .brand-title {
+      font-size: 13.5px;
+      font-weight: 600;
+      color: #111827;
+    }
+
+    .brand-sub {
+      font-size: 11px;
+      color: #6b7280;
+    }
+
+    .erp-link {
+      font-size: 11.5px;
+      color: #0071e3;
+      text-decoration: none;
+      font-weight: 500;
+      padding: 4px 8px;
+      border-radius: 6px;
+      border: 1px solid #e5e7eb;
+      background: #ffffff;
+    }
+
+    .erp-link:hover {
+      background: #f3f4f6;
+    }
+
+    .content {
+      padding: 14px 16px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .card {
+      background: #ffffff;
+      border: 1px solid #e5e7eb;
+      border-radius: 10px;
+      padding: 12px;
+    }
+
+    .label-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 6px;
+    }
+
+    .label {
+      font-size: 11.5px;
+      font-weight: 600;
+      color: #374151;
+    }
+
+    .status-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      font-size: 11px;
+      color: #6b7280;
+    }
+
+    .dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 999px;
+      background: #9ca3af;
+    }
+
+    .dot.online {
+      background: #10b981;
+    }
+
+    .dot.offline {
+      background: #ef4444;
+    }
+
+    select {
+      width: 100%;
+      padding: 8px 10px;
+      font-size: 12.5px;
+      color: #111827;
+      background: #ffffff;
+      border: 1px solid #d1d5db;
+      border-radius: 8px;
+      outline: none;
+    }
+
+    select:focus {
+      border-color: #111827;
+    }
+
+    .mode-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .mode-title {
+      font-size: 13px;
+      font-weight: 600;
+      color: #111827;
+    }
+
+    .site-badge {
+      font-size: 11px;
+      font-weight: 600;
+      padding: 2px 7px;
+      border-radius: 999px;
+      background: #f3f4f6;
+      color: #374151;
+      border: 1px solid #e5e7eb;
+      white-space: nowrap;
+    }
+
+    .mode-sub {
+      margin-top: 4px;
+      font-size: 11.5px;
+      color: #6b7280;
+    }
+
+    .preview-list {
+      margin-top: 10px;
+      max-height: 185px;
+      overflow-y: auto;
+      border-top: 1px solid #f3f4f6;
+      padding-top: 8px;
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+    }
+
+    .preview-item {
+      display: flex;
+      align-items: flex-start;
+      gap: 8px;
+      padding: 6px 8px;
+      border-radius: 7px;
+      background: #f9fafb;
+      border: 1px solid #f3f4f6;
+    }
+
+    .preview-thumb {
+      width: 34px;
+      height: 34px;
+      border-radius: 5px;
+      object-fit: contain;
+      background: #ffffff;
+      border: 1px solid #e5e7eb;
+      flex-shrink: 0;
+    }
+
+    .preview-info {
+      min-width: 0;
+      flex: 1;
+    }
+
+    .preview-title {
+      font-size: 12px;
+      font-weight: 500;
+      color: #111827;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .preview-meta {
+      margin-top: 2px;
+      font-size: 11px;
+      color: #6b7280;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    .spec-grid {
+      margin-top: 8px;
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 6px;
+    }
+
+    .spec-box {
+      background: #f9fafb;
+      border: 1px solid #f3f4f6;
+      border-radius: 7px;
+      padding: 6px 8px;
+    }
+
+    .spec-label {
+      font-size: 10.5px;
+      color: #6b7280;
+    }
+
+    .spec-val {
+      font-size: 12px;
+      font-weight: 600;
+      color: #111827;
+      margin-top: 1px;
+    }
+
+    .actions {
+      display: flex;
+      gap: 8px;
+    }
+
+    .btn-primary {
+      flex: 1;
+      background: #111827;
+      color: #ffffff;
+      border: none;
+      border-radius: 8px;
+      padding: 10px 14px;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background 0.15s ease;
+    }
+
+    .btn-primary:hover:not(:disabled) {
+      background: #374151;
+    }
+
+    .btn-primary:disabled {
+      background: #d1d5db;
+      color: #6b7280;
+      cursor: not-allowed;
+    }
+
+    .btn-secondary {
+      background: #ffffff;
+      color: #374151;
+      border: 1px solid #d1d5db;
+      border-radius: 8px;
+      padding: 10px 12px;
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+    }
+
+    .btn-secondary:hover {
+      background: #f3f4f6;
+    }
+
+    .banner {
+      display: none;
+      border-radius: 8px;
+      padding: 10px 12px;
+      font-size: 12px;
+      line-height: 1.5;
+    }
+
+    .banner.show {
+      display: block;
+    }
+
+    .banner.success {
+      background: #ecfdf5;
+      border: 1px solid #a7f3d0;
+      color: #065f46;
+    }
+
+    .banner.error {
+      background: #fef2f2;
+      border: 1px solid #fecaca;
+      color: #991b1b;
+    }
+
+    .banner.warn {
+      background: #fffbeb;
+      border: 1px solid #fde68a;
+      color: #92400e;
+    }
+
+    .quick-sites {
+      margin-top: 8px;
+      display: flex;
+      gap: 8px;
+    }
+
+    .quick-sites a {
+      flex: 1;
+      text-align: center;
+      font-size: 11.5px;
+      color: #0071e3;
+      text-decoration: none;
+      padding: 6px 8px;
+      border-radius: 7px;
+      border: 1px solid #e5e7eb;
+      background: #f9fafb;
+    }
+
+    .quick-sites a:hover {
+      background: #f3f4f6;
+    }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <div class="brand">
+      <div class="brand-mark">欧</div>
+      <div>
+        <div class="brand-title">欧跨 ERP · 英德采集助手</div>
+        <div class="brand-sub">Amazon UK / DE 竞品实时同步</div>
+      </div>
+    </div>
+    <a class="erp-link" href="http://localhost:3000" target="_blank" rel="noreferrer">打开 ERP ↗</a>
+  </div>
+
+  <div class="content">
+    <!-- Target Research Selection -->
+    <div class="card">
+      <div class="label-row">
+        <span class="label">推送目标选品课题</span>
+        <span class="status-pill" id="erpStatus">
+          <span class="dot" id="erpDot"></span>
+          <span id="erpStatusText">连接本地 ERP...</span>
+        </span>
+      </div>
+      <select id="researchSelect" disabled>
+        <option value="">正在加载选品课题...</option>
+      </select>
+    </div>
+
+    <!-- Current Page Extraction Card -->
+    <div class="card" id="extractCard">
+      <div class="mode-header">
+        <div class="mode-title" id="modeTitle">正在识别当前亚马逊页面...</div>
+        <span class="site-badge" id="siteBadge">检测中</span>
+      </div>
+      <div class="mode-sub" id="modeSub">支持英国站 / 德国站搜索结果页 (/s) 与单品详情页 (/dp/)</div>
+      <div id="previewContainer"></div>
+    </div>
+
+    <!-- Action Buttons -->
+    <div class="actions">
+      <button class="btn-primary" id="syncBtn" disabled>一键同步至欧跨 ERP</button>
+      <button class="btn-secondary" id="rescanBtn" title="重新扫描当前页面">重新识别</button>
+    </div>
+
+    <!-- Feedback Banner -->
+    <div class="banner" id="feedbackBanner"></div>
+  </div>
+
+  <script src="popup.js"></script>
+</body>
+</html>

@@ -1,0 +1,31 @@
+# 依赖与构建缓存
+node_modules/
+.next/
+out/
+build/
+tsconfig.tsbuildinfo
+.DS_Store
+
+# 敏感环境变量（绝不上传）
+.env
+.env.*
+!.env.example
+
+# 本地数据库（内含明文 API Key 与真实业务数据，绝不上传）
+*.db
+*.db-journal
+*.sqlite
+*.sqlite3
+prisma/*.db
+prisma/*.db-journal
+
+# 个人上传图片、FNSKU PDF 与导出的大盘表格
+public/uploads/*
+!public/uploads/.gitkeep
+*.xlsx
+*.xls
+
+# 临时导出文件
+project-clean.zip
+part*-*.txt
+repomix-output.xml
