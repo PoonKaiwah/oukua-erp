@@ -9,6 +9,14 @@
 
   function detectSite(hostname) {
     const host = (hostname || window.location.hostname || "").toLowerCase();
+    if (host.includes("idealo.de")) {
+      return {
+        site: "DE",
+        currency: "EUR",
+        mode: "idealo",
+        siteLabel: "德国比价 (idealo.de)",
+      };
+    }
     if (host.includes("amazon.de")) {
       return { site: "DE", currency: "EUR", siteLabel: "德国站 (DE)" };
     }
@@ -1009,14 +1017,239 @@
     };
   }
 
+  function computeMedian(sortedNums) {
+    if (!sortedNums || sortedNums.length === 0) return 0;
+    const mid = Math.floor(sortedNums.length / 2);
+    if (sortedNums.length % 2 === 1) {
+      return sortedNums[mid];
+    }
+    return Math.round(((sortedNums[mid - 1] + sortedNums[mid]) / 2) * 100) / 100;
+  }
+
+  function extractIdealoMode(siteInfo) {
+    const rawPrices = [];
+    const sampleTitles = [];
+    const seenTitleKeys = new Set();
+    let offerCount = 0;
+    let usedJsonLd = false;
+    let usedDom = false;
+
+    const addPrice = (val) => {
+      const n = Number(val);
+      // Filter out < €3 accessories / shipping / noise
+      if (Number.isFinite(n) && n >= 3 && n <= 25000) {
+        rawPrices.push(Math.round(n * 100) / 100);
+      }
+    };
+
+    const addTitle = (raw) => {
+      const t = String(raw || "").replace(/\s+/g, " ").trim();
+      if (!t || t.length < 4 || t.length > 180) return;
+      const key = t.toLowerCase().slice(0, 60);
+      if (seenTitleKeys.has(key)) return;
+      seenTitleKeys.add(key);
+      if (sampleTitles.length < 12) sampleTitles.push(t);
+    };
+
+    const parseOfferObject = (offer) => {
+      if (!offer || typeof offer !== "object") return;
+      if (Array.isArray(offer)) {
+        for (const item of offer) parseOfferObject(item);
+        return;
+      }
+      if (offer.offerCount !== undefined) {
+        const c = Number.parseInt(String(offer.offerCount), 10);
+        if (Number.isFinite(c) && c > 0) offerCount += c;
+      }
+      if (offer.price !== undefined) {
+        addPrice(parsePrice(String(offer.price), "EUR").price);
+        usedJsonLd = true;
+      }
+      if (offer.lowPrice !== undefined) {
+        addPrice(parsePrice(String(offer.lowPrice), "EUR").price);
+        usedJsonLd = true;
+      }
+      if (offer.highPrice !== undefined) {
+        addPrice(parsePrice(String(offer.highPrice), "EUR").price);
+        usedJsonLd = true;
+      }
+      if (Array.isArray(offer.offers)) {
+        offerCount = Math.max(offerCount, offer.offers.length);
+        for (const sub of offer.offers) parseOfferObject(sub);
+      }
+    };
+
+    const walkJsonLdNode = (node) => {
+      if (!node || typeof node !== "object") return;
+      if (Array.isArray(node)) {
+        for (const item of node) walkJsonLdNode(item);
+        return;
+      }
+      const rawType = node["@type"];
+      const types = Array.isArray(rawType) ? rawType : rawType ? [rawType] : [];
+      const typeStr = types.map((t) => String(t).toLowerCase()).join(" ");
+
+      if (typeStr.includes("product")) {
+        if (node.name) addTitle(node.name);
+        if (node.offers) {
+          parseOfferObject(node.offers);
+          if (!offerCount) offerCount += 1;
+        }
+      } else if (typeStr.includes("itemlist") && Array.isArray(node.itemListElement)) {
+        for (const el of node.itemListElement) {
+          if (el && typeof el === "object") {
+            if (el.name) addTitle(el.name);
+            if (el.item) walkJsonLdNode(el.item);
+            if (el.offers) parseOfferObject(el.offers);
+          }
+        }
+      }
+
+      if (Array.isArray(node["@graph"])) {
+        for (const g of node["@graph"]) walkJsonLdNode(g);
+      }
+    };
+
+    // 1. Priority: JSON-LD structured data (Product / ItemList)
+    const ldScripts = document.querySelectorAll('script[type="application/ld+json"]');
+    for (const sc of ldScripts) {
+      const txt = (sc.textContent || "").trim();
+      if (!txt) continue;
+      try {
+        const parsed = JSON.parse(txt);
+        walkJsonLdNode(parsed);
+      } catch {
+        // Ignore malformed JSON-LD block
+      }
+    }
+
+    // 2. Fallback / Supplement: DOM search result cards & offer rows
+    if (rawPrices.length < 3 || sampleTitles.length < 3) {
+      const cardSelectors = [
+        '[data-testid="resultItem"]',
+        ".sr-resultList__item",
+        ".sr-resultItemTile",
+        "li.productOffers-listItem",
+        ".offerList-item",
+        "article",
+      ].join(", ");
+      const cards = Array.from(document.querySelectorAll(cardSelectors));
+
+      for (const card of cards.slice(0, 40)) {
+        const titleEl =
+          card.querySelector(
+            '[data-testid*="title"], .sr-productSummary__title, .productOffers-listItemTitle, h2, h3, a[title]'
+          ) || null;
+        const cardTitle =
+          titleEl?.getAttribute("title") || titleEl?.textContent || "";
+        if (cardTitle) addTitle(cardTitle);
+
+        const priceNodes = card.querySelectorAll(
+          '[data-testid*="price"], .sr-detailedPriceInfo__price, .productOffers-listItemOfferPrice, [class*="price"]'
+        );
+        let foundInCard = false;
+        for (const pn of priceNodes) {
+          const pText = (pn.textContent || "").trim();
+          if (!pText || !pText.includes("€")) continue;
+          const { price } = parsePrice(pText, "EUR");
+          if (price >= 3) {
+            addPrice(price);
+            usedDom = true;
+            foundInCard = true;
+            break;
+          }
+        }
+
+        if (!foundInCard) {
+          const cardText = (card.textContent || "").replace(/\s+/g, " ");
+          const euroMatches = cardText.match(/(?:ab\s*)?(?:€\s*)?\d{1,4}(?:[.,]\d{2})?\s*€/g);
+          if (euroMatches && euroMatches.length > 0) {
+            const { price } = parsePrice(euroMatches[0], "EUR");
+            if (price >= 3) {
+              addPrice(price);
+              usedDom = true;
+            }
+          }
+        }
+      }
+
+      // Final page-level fallback if still empty
+      if (rawPrices.length === 0) {
+        const mainText = (document.querySelector("main")?.innerText || document.body?.innerText || "").slice(0, 30000);
+        const matches = mainText.match(/\d{1,4},\d{2}\s*€/g) || [];
+        for (const m of matches.slice(0, 30)) {
+          const { price } = parsePrice(m, "EUR");
+          if (price >= 3) {
+            addPrice(price);
+            usedDom = true;
+          }
+        }
+      }
+
+      // Try to extract offer count badge on product detail page (e.g. "24 Angebote")
+      if (offerCount === 0) {
+        const bodyHead = (document.querySelector("main")?.innerText || "").slice(0, 4000);
+        const offersMatch = bodyHead.match(/\b(\d{1,4})\s+Angebote\b/i);
+        if (offersMatch) {
+          offerCount = Number.parseInt(offersMatch[1], 10) || 0;
+        }
+      }
+    }
+
+    // Keyword detection from URL ?q=, search box, or H1
+    const params = new URLSearchParams(window.location.search || "");
+    const searchInputVal =
+      document.querySelector('input[name="q"], input[type="search"], #i-search-input')?.value || "";
+    const h1Text = (document.querySelector("h1")?.textContent || "").replace(/\s+/g, " ").trim();
+    if (h1Text) addTitle(h1Text);
+    const keyword = (params.get("q") || searchInputVal || h1Text || "")
+      .replace(/\s+/g, " ")
+      .trim()
+      .slice(0, 120);
+
+    const sortedPrices = [...rawPrices].sort((a, b) => a - b);
+    const medianPrice = computeMedian(sortedPrices);
+    const avgPrice =
+      sortedPrices.length > 0
+        ? Math.round(
+            (sortedPrices.reduce((sum, p) => sum + p, 0) / sortedPrices.length) * 100
+          ) / 100
+        : 0;
+    const minPrice = sortedPrices.length > 0 ? sortedPrices[0] : 0;
+    const maxPrice = sortedPrices.length > 0 ? sortedPrices[sortedPrices.length - 1] : 0;
+    const finalOfferCount = Math.max(offerCount, sortedPrices.length);
+
+    return {
+      mode: "idealo",
+      site: "DE",
+      siteLabel: siteInfo.siteLabel,
+      currency: "EUR",
+      url: window.location.href,
+      keyword,
+      prices: sortedPrices,
+      medianPrice,
+      avgPrice,
+      minPrice,
+      maxPrice,
+      offerCount: finalOfferCount,
+      sampleTitles,
+      sourceType: usedJsonLd && usedDom ? "json-ld+dom" : usedJsonLd ? "json-ld" : "dom",
+      items: [],
+    };
+  }
+
   function extractCurrentPage() {
     const siteInfo = detectSite(window.location.hostname);
     if (!siteInfo) {
       return {
         mode: "unsupported",
-        message: "当前页面不是亚马逊英国站 (amazon.co.uk) 或德国站 (amazon.de)。",
+        message: "当前页面不是亚马逊英/德站 (amazon.co.uk / amazon.de) 或德国比价网 (idealo.de)。",
         items: [],
       };
+    }
+
+    if (siteInfo.mode === "idealo") {
+      return extractIdealoMode(siteInfo);
     }
 
     const path = window.location.pathname || "";

@@ -10,6 +10,10 @@ import {
   Clock,
   Sparkles,
   SlidersHorizontal,
+  Loader2,
+  X,
+  Link2,
+  Hash,
 } from "lucide-react";
 import {
   BLUE_OCEAN_CHANNEL_META,
@@ -72,6 +76,18 @@ export function BlueOceanRadarBoard({
   const [query, setQuery] = useState("");
   const [notice, setNotice] = useState<string | null>(null);
 
+  // Manual TikTok Parse state (strictly user-triggered POST; never auto-fetched)
+  const [tiktokBarOpen, setTiktokBarOpen] = useState(false);
+  const [tiktokMode, setTiktokMode] = useState<"url" | "hashtag">("url");
+  const [tiktokInput, setTiktokInput] = useState("");
+  const [tiktokSite, setTiktokSite] = useState<"UK" | "DE">("UK");
+  const [tiktokLoading, setTiktokLoading] = useState(false);
+  const [tiktokError, setTiktokError] = useState<string | null>(null);
+  const [tiktokLaunchCmd, setTiktokLaunchCmd] = useState<string | null>(null);
+  const [manualTikTokItems, setManualTikTokItems] = useState<
+    BlueOceanSignalItem[]
+  >([]);
+
   const toggleNiche = (niche: NicheFocusCategory) => {
     setSelectedNiches((prev) =>
       prev.includes(niche) ? prev.filter((x) => x !== niche) : [...prev, niche]
@@ -95,7 +111,7 @@ export function BlueOceanRadarBoard({
       }
       setData(json);
       setNotice(
-        `已完成实时同步：共捕获 ${json.counts.total} 条全链路线索（痛点真空 ${json.counts.painGapCount} · 问答求助 ${json.counts.buyerForumCount} · 商超与比价 ${json.counts.priceDropCount} · 创客原型 ${json.counts.makerProtoCount} · 垂直痛点 ${json.counts.diyGardenCount} · 气象触发 ${json.counts.weatherCount}）。`
+        `已完成实时同步：共捕获 ${json.counts.total} 条全链路线索（痛点真空 ${json.counts.painGapCount} · 问答求助 ${json.counts.buyerForumCount} · 商超与比价 ${json.counts.priceDropCount} · 创客原型 ${json.counts.makerProtoCount} · 垂直痛点 ${json.counts.diyGardenCount} · YouTube 测评 ${json.counts.youtubeCount || 0} · 气象触发 ${json.counts.weatherCount}）。`
       );
     } catch {
       setNotice("网络异常，暂时无法刷新蓝海数据源。");
@@ -104,50 +120,113 @@ export function BlueOceanRadarBoard({
     }
   };
 
+  const handleManualTikTokParse = async () => {
+    const trimmed = tiktokInput.trim();
+    if (!trimmed || tiktokLoading) return;
+    setTiktokLoading(true);
+    setTiktokError(null);
+    setTiktokLaunchCmd(null);
+    setNotice(null);
+
+    // Smart auto-detection: if user pastes a full URL while in hashtag tab, handle as URL
+    const isUrlInput = /^https?:\/\//i.test(trimmed) || trimmed.includes("tiktok.com/");
+    const payload = isUrlInput || tiktokMode === "url"
+      ? { url: trimmed, site: tiktokSite }
+      : { hashtag: trimmed.replace(/^#+/, ""), site: tiktokSite };
+
+    try {
+      const res = await fetch("/api/trends/tiktok-parse", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const json = (await res.json()) as {
+        ok?: boolean;
+        items?: BlueOceanSignalItem[];
+        notice?: string;
+        error?: string;
+        needsLocalService?: boolean;
+        launchCommand?: string;
+      };
+
+      if (!res.ok || !json.ok || !Array.isArray(json.items) || json.items.length === 0) {
+        setTiktokError(json.error || "TikTok 手动解析未返回有效内容，请检查输入或代理。");
+        if (json.launchCommand) {
+          setTiktokLaunchCmd(json.launchCommand);
+        }
+        return;
+      }
+
+      const incoming = json.items;
+      setManualTikTokItems((prev) => {
+        const incomingIds = new Set(incoming.map((x) => x.id));
+        return [...incoming, ...prev.filter((x) => !incomingIds.has(x.id))].slice(
+          0,
+          20
+        );
+      });
+      setNotice(json.notice || `已手动解析 ${incoming.length} 条 TikTok 线索并置顶展示。`);
+      setTiktokInput("");
+    } catch {
+      setTiktokError("请求 /api/trends/tiktok-parse 失败，请确认本地服务正常运行。");
+    } finally {
+      setTiktokLoading(false);
+    }
+  };
+
   const filteredItems = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return data.items
-      .filter((item) => {
-        const mark = signalMarks[item.id];
-        if (hideSkipped && mark?.status === "SKIPPED") return false;
-        if (markFilter === "DIRECTION" && mark?.status !== "DIRECTION") return false;
-        if (markFilter === "PICKED" && mark?.status !== "PICKED") return false;
-        if (markFilter === "UNMARKED" && mark?.status) return false;
+    const matchesItem = (item: BlueOceanSignalItem) => {
+      const mark = signalMarks[item.id];
+      if (hideSkipped && mark?.status === "SKIPPED") return false;
+      if (markFilter === "DIRECTION" && mark?.status !== "DIRECTION") return false;
+      if (markFilter === "PICKED" && mark?.status !== "PICKED") return false;
+      if (markFilter === "UNMARKED" && mark?.status) return false;
 
-        if (channelFilter !== "ALL" && item.channel !== channelFilter) return false;
-        if (
-          selectedNiches.length > 0 &&
-          !selectedNiches.includes(item.nicheCategory)
-        ) {
-          return false;
-        }
-        if (
-          siteFilter !== "ALL" &&
-          item.site !== siteFilter &&
-          item.site !== "BOTH"
-        ) {
-          return false;
-        }
-        if (q) {
-          const hay = [
-            item.title,
-            item.zhTitle,
-            item.summary,
-            item.domainCategory,
-            ...item.tags,
-            ...(item.hotKeywords?.ukKeywords || []),
-            ...(item.hotKeywords?.deKeywords || []),
-            ...(item.hotKeywords?.sourcingKeywordsCn || []),
-            item.merchantName || "",
-          ]
-            .join(" ")
-            .toLowerCase();
-          if (!hay.includes(q)) return false;
-        }
-        return true;
-      })
+      if (channelFilter !== "ALL" && item.channel !== channelFilter) return false;
+      if (
+        item.channel !== "TIKTOK_MANUAL" &&
+        selectedNiches.length > 0 &&
+        !selectedNiches.includes(item.nicheCategory)
+      ) {
+        return false;
+      }
+      if (
+        siteFilter !== "ALL" &&
+        item.site !== siteFilter &&
+        item.site !== "BOTH"
+      ) {
+        return false;
+      }
+      if (q) {
+        const hay = [
+          item.title,
+          item.zhTitle,
+          item.summary,
+          item.domainCategory,
+          ...item.tags,
+          ...(item.hotKeywords?.ukKeywords || []),
+          ...(item.hotKeywords?.deKeywords || []),
+          ...(item.hotKeywords?.sourcingKeywordsCn || []),
+          item.merchantName || "",
+          item.authorName || "",
+        ]
+          .join(" ")
+          .toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    };
+
+    // Pin manually parsed TikTok cards at the very top
+    const pinnedTikTok = manualTikTokItems.filter(matchesItem);
+    const regular = data.items
+      .filter(matchesItem)
       .sort((a, b) => b.blueOceanScore - a.blueOceanScore);
+
+    return [...pinnedTikTok, ...regular];
   }, [
+    manualTikTokItems,
     data.items,
     signalMarks,
     markFilter,
@@ -209,18 +288,168 @@ export function BlueOceanRadarBoard({
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={() => void handleRefresh()}
-          disabled={refreshing}
-          className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-[#111827] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#374151] transition disabled:opacity-60 cursor-pointer self-start lg:self-auto"
-        >
-          <RefreshCw
-            className={`h-3.5 w-3.5 ${refreshing ? "animate-spin" : ""}`}
-          />
-          <span>{refreshing ? "正在扫描全链路源..." : "立即刷新蓝海雷达"}</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2 self-start lg:self-auto">
+          <button
+            type="button"
+            onClick={() => {
+              setTiktokBarOpen((v) => !v);
+              setTiktokError(null);
+              setTiktokLaunchCmd(null);
+            }}
+            className={`inline-flex shrink-0 items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium transition cursor-pointer ${
+              tiktokBarOpen
+                ? "border-fuchsia-300 bg-fuchsia-50 text-fuchsia-800"
+                : "border-[#E5E7EB] bg-white text-[#374151] hover:bg-[#F9FAFB] hover:text-[#111827]"
+            }`}
+          >
+            <span>🎵 TikTok 手动解析（不自动爬取）</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => void handleRefresh()}
+            disabled={refreshing}
+            className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-[#111827] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#374151] transition disabled:opacity-60 cursor-pointer"
+          >
+            <RefreshCw
+              className={`h-3.5 w-3.5 ${refreshing ? "animate-spin" : ""}`}
+            />
+            <span>{refreshing ? "正在扫描全链路源..." : "立即刷新蓝海雷达"}</span>
+          </button>
+        </div>
       </div>
+
+      {/* Expandable Compact Manual TikTok Parse Bar */}
+      {tiktokBarOpen && (
+        <div className="rounded-xl border border-fuchsia-200/80 bg-fuchsia-50/35 p-3 space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="inline-flex rounded-lg border border-[#E5E7EB] bg-white p-0.5 text-[11px]">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTiktokMode("url");
+                    setTiktokError(null);
+                    setTiktokLaunchCmd(null);
+                  }}
+                  className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-medium transition cursor-pointer ${
+                    tiktokMode === "url"
+                      ? "bg-[#111827] text-white"
+                      : "text-[#6B7280] hover:text-[#111827]"
+                  }`}
+                >
+                  <Link2 className="h-3 w-3" />
+                  <span>单条视频链接（免 Key oEmbed）</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTiktokMode("hashtag");
+                    setTiktokError(null);
+                    setTiktokLaunchCmd(null);
+                  }}
+                  className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-medium transition cursor-pointer ${
+                    tiktokMode === "hashtag"
+                      ? "bg-[#111827] text-white"
+                      : "text-[#6B7280] hover:text-[#111827]"
+                  }`}
+                >
+                  <Hash className="h-3 w-3" />
+                  <span>手动标签拉取（需本地 8003）</span>
+                </button>
+              </div>
+
+              <div className="inline-flex rounded-lg border border-[#E5E7EB] bg-white p-0.5 text-[11px]">
+                {(["UK", "DE"] as const).map((s) => (
+                  <button
+                    key={s}
+                    type="button"
+                    onClick={() => setTiktokSite(s)}
+                    className={`rounded-md px-2 py-0.5 font-medium transition cursor-pointer ${
+                      tiktokSite === s
+                        ? "bg-[#111827] text-white"
+                        : "text-[#6B7280] hover:text-[#111827]"
+                    }`}
+                  >
+                    {s === "UK" ? "🇬🇧 UK" : "🇩🇪 DE"}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setTiktokBarOpen(false)}
+              className="rounded-lg p-1 text-[#9CA3AF] hover:bg-white hover:text-[#111827] cursor-pointer"
+              title="收起"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+            <input
+              type="text"
+              value={tiktokInput}
+              onChange={(e) => setTiktokInput(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  void handleManualTikTokParse();
+                }
+              }}
+              placeholder={
+                tiktokMode === "url"
+                  ? "粘贴 TikTok 公开视频链接（如 https://www.tiktok.com/@user/video/...），自动提取文案、#标签与热词"
+                  : "输入标签名（如 CleaningTok、amazonukfinds、haushaltstipps），需先启动本地 8003 服务"
+              }
+              className="flex-1 rounded-xl border border-[#E5E7EB] bg-white px-3 py-1.5 text-xs text-[#111827] placeholder:text-[#9CA3AF] focus:border-[#111827] focus:outline-none"
+            />
+            <button
+              type="button"
+              onClick={() => void handleManualTikTokParse()}
+              disabled={tiktokLoading || !tiktokInput.trim()}
+              className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl bg-[#111827] px-3.5 py-1.5 text-xs font-medium text-white hover:bg-[#374151] transition disabled:opacity-50 cursor-pointer"
+            >
+              {tiktokLoading ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Sparkles className="h-3.5 w-3.5" />
+              )}
+              <span>{tiktokLoading ? "正在解析..." : "手动解析"}</span>
+            </button>
+          </div>
+
+          {tiktokMode === "hashtag" && (
+            <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-[#6B7280]">
+              <span>常用选品标签：</span>
+              {["CleaningTok", "amazonukfinds", "tiktokmademebuyit", "haushaltstipps"].map(
+                (tag) => (
+                  <button
+                    key={tag}
+                    type="button"
+                    onClick={() => setTiktokInput(tag)}
+                    className="rounded-md border border-[#E5E7EB] bg-white px-2 py-0.5 font-mono text-[10.5px] text-[#374151] hover:bg-[#F3F4F6] cursor-pointer"
+                  >
+                    #{tag}
+                  </button>
+                )
+              )}
+            </div>
+          )}
+
+          {tiktokError && (
+            <div className="rounded-lg border border-amber-200 bg-amber-50/90 px-3 py-2 text-[11.5px] text-amber-900 space-y-1">
+              <p>{tiktokError}</p>
+              {tiktokLaunchCmd && (
+                <div className="rounded bg-white/80 px-2 py-1 font-mono text-[10.5px] text-[#374151] border border-amber-200/70 select-all">
+                  {tiktokLaunchCmd}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      )}
 
       {notice && (
         <div className="rounded-xl border border-[#E5E7EB] bg-[#F9FAFB] px-3 py-2 text-xs text-[#374151]">
@@ -240,8 +469,27 @@ export function BlueOceanRadarBoard({
                 : "border-[#E5E7EB] bg-white text-[#4B5563] hover:bg-[#F3F4F6]"
             }`}
           >
-            全部 ({data.counts.total})
+            全部 ({data.counts.total + manualTikTokItems.length})
           </button>
+
+          {manualTikTokItems.length > 0 && (
+            <button
+              type="button"
+              onClick={() =>
+                setChannelFilter((prev) =>
+                  prev === "TIKTOK_MANUAL" ? "ALL" : "TIKTOK_MANUAL"
+                )
+              }
+              title={BLUE_OCEAN_CHANNEL_META.TIKTOK_MANUAL.desc}
+              className={`rounded-full border px-2.5 py-1 text-xs font-medium transition cursor-pointer ${
+                channelFilter === "TIKTOK_MANUAL"
+                  ? "border-[#111827] bg-[#111827] text-white"
+                  : `${BLUE_OCEAN_CHANNEL_META.TIKTOK_MANUAL.pillClassName} hover:opacity-90`
+              }`}
+            >
+              {BLUE_OCEAN_CHANNEL_META.TIKTOK_MANUAL.shortLabel} ({manualTikTokItems.length})
+            </button>
+          )}
 
           {(
             [
@@ -250,6 +498,7 @@ export function BlueOceanRadarBoard({
               { key: "PRICE_DROP_SURGE", count: data.counts.priceDropCount || 0 },
               { key: "MAKER_PROTOTYPE", count: data.counts.makerProtoCount || 0 },
               { key: "DIY_GARDEN", count: data.counts.diyGardenCount },
+              { key: "YOUTUBE_REVIEWS", count: data.counts.youtubeCount || 0 },
               { key: "WEATHER_TRIGGER", count: data.counts.weatherCount },
             ] as Array<{ key: BlueOceanChannel; count: number }>
           ).map(({ key, count }) => {
@@ -402,19 +651,30 @@ export function BlueOceanRadarBoard({
                     </div>
                   </div>
 
-                  {/* Title + Original */}
-                  <div className="space-y-0.5">
-                    <h3 className="text-[13.5px] font-semibold text-[#111827] leading-snug">
-                      {item.zhTitle || item.title}
-                    </h3>
-                    {item.zhTitle && item.zhTitle !== item.title && (
-                      <p className="font-mono text-[11px] text-[#4B5563] line-clamp-1">
-                        {item.title}
-                      </p>
+                  {/* Title + Original (+ optional video cover thumbnail for YouTube / TikTok) */}
+                  <div className="flex items-start gap-2.5">
+                    {item.thumbnailUrl && (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img
+                        src={item.thumbnailUrl}
+                        alt=""
+                        loading="lazy"
+                        className="h-12 w-16 shrink-0 rounded-lg border border-[#E5E7EB] bg-white object-cover"
+                      />
                     )}
-                    <p className="text-[10.5px] text-[#9CA3AF]">
-                      {item.sourceName}
-                    </p>
+                    <div className="min-w-0 flex-1 space-y-0.5">
+                      <h3 className="text-[13.5px] font-semibold text-[#111827] leading-snug">
+                        {item.zhTitle || item.title}
+                      </h3>
+                      {item.zhTitle && item.zhTitle !== item.title && (
+                        <p className="font-mono text-[11px] text-[#4B5563] line-clamp-1">
+                          {item.title}
+                        </p>
+                      )}
+                      <p className="text-[10.5px] text-[#9CA3AF]">
+                        {item.sourceName}
+                      </p>
+                    </div>
                   </div>
 
                   {/* Demand vs Supply Gap Badges */}

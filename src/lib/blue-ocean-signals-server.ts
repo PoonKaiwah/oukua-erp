@@ -9,7 +9,7 @@ import type {
   WeatherPulseSummary,
 } from "./blue-ocean-signals";
 
-export const BLUE_OCEAN_STORE_KEY = "BLUE_OCEAN_SIGNALS_STORE_V3";
+export const BLUE_OCEAN_STORE_KEY = "BLUE_OCEAN_SIGNALS_STORE_V4";
 export const BLUE_OCEAN_AUTO_FETCH_INTERVAL_MS = 12 * 60 * 60 * 1000; // 12h cycle
 
 interface PersistedBlueOceanStore {
@@ -67,7 +67,7 @@ function dedupeKeywords(arr: string[], limit = 3): string[] {
   return out;
 }
 
-function classifyNicheCategory(text: string): NicheFocusCategory {
+export function classifyNicheCategory(text: string): NicheFocusCategory {
   const hay = text.toLowerCase();
   if (
     /\b(dog|cat|pet|puppy|kitten|hund|katze|haustier|litter|leash|fur|hair removal|krallen)\b/i.test(
@@ -188,7 +188,7 @@ const SIGNAL_KEYWORD_TEMPLATES: NicheHotKeywordTemplate[] = [
   },
 ];
 
-function buildSignalHotKeywords(params: {
+export function buildSignalHotKeywords(params: {
   title: string;
   summary: string;
   site: "UK" | "DE" | "BOTH";
@@ -1657,18 +1657,244 @@ async function writeBlueOceanStore(store: PersistedBlueOceanStore): Promise<void
   }
 }
 
+// ---------------------------------------------------------------------------
+// Channel 6: YOUTUBE_REVIEWS (UK/DE Home / DIY / Organization / Garden / Tech Atom RSS)
+// ---------------------------------------------------------------------------
+const YOUTUBE_REVIEW_CHANNELS: Array<{
+  channelId: string;
+  name: string;
+  site: "UK" | "DE";
+  domain: string;
+  niche: NicheFocusCategory;
+}> = [
+  {
+    channelId: "UC7x7wk8yeN2ZEJCo6BgP2ag",
+    name: "Charlie DIYte (UK)",
+    site: "UK",
+    domain: "英国居家DIY测评",
+    niche: "HOME_SEALING",
+  },
+  {
+    channelId: "UCB1J6siDdmhwah7q0O2WJBg",
+    name: "Charles Dowding (UK)",
+    site: "UK",
+    domain: "英国庭院园艺实测",
+    niche: "GARDEN",
+  },
+  {
+    channelId: "UCYLnawaM-36HncBBUeWrlGA",
+    name: "Paul Hibbert (UK)",
+    site: "UK",
+    domain: "英国智能家居测评",
+    niche: "TECH_DESIGN",
+  },
+  {
+    channelId: "UCMiJRAwDNSNzuYeN2uWa0pA",
+    name: "Mrwhosetheboss (UK)",
+    site: "UK",
+    domain: "英国数码配件测评",
+    niche: "TECH_DESIGN",
+  },
+  {
+    channelId: "UCtm_QO2213AYCsBb8ibXCJA",
+    name: "Clean My Space",
+    site: "UK",
+    domain: "居家清洁收纳测评",
+    niche: "KITCHEN_CLEAN",
+  },
+  {
+    channelId: "UClWRgl85-pp0ks6u5vFP9HQ",
+    name: "Bauforum24 (DE)",
+    site: "DE",
+    domain: "德国工具与家装实测",
+    niche: "HOME_SEALING",
+  },
+  {
+    channelId: "UCM1jNA8DM90LE4ywxBe8RmA",
+    name: "Spiel und Zeug (DE)",
+    site: "DE",
+    domain: "德国智能家居与桌搭测评",
+    niche: "TECH_DESIGN",
+  },
+  {
+    channelId: "UCk7qGqZIZ-R9r2pC0YvA33w",
+    name: "China-Gadgets.de (DE)",
+    site: "DE",
+    domain: "德国实用小物件测评",
+    niche: "TECH_DESIGN",
+  },
+  {
+    channelId: "UCJv622u52uYv67n1m3lO2qg",
+    name: "Gartengemüsekiosk (DE)",
+    site: "DE",
+    domain: "德国庭院园艺实测",
+    niche: "GARDEN",
+  },
+];
+
+function extractYoutubeProductHint(title: string): string {
+  const cleaned = title
+    .replace(/\[[^\]]*\]|\([^)]*\)|#[a-z0-9äöüß_]+/gi, " ")
+    .replace(/[|!?🔥⚡✅❌🏆👉👇💡★☆]/g, " ")
+    .replace(
+      /\b(review|tested|testing|unboxing|vs\.?|top\s*\d+|best\s*\d*|202\d|im\s+test|getestet|erfahrung|vergleich|wirklich\s+gut|worth\s+it|you\s+need|must\s+have)\b/gi,
+      " "
+    )
+    .replace(/\s+/g, " ")
+    .trim();
+  const words = cleaned.split(" ").filter((w) => w.length >= 2);
+  return words.slice(0, 4).join(" ").slice(0, 42);
+}
+
+async function fetchSingleYoutubeChannelRss(
+  cfg: (typeof YOUTUBE_REVIEW_CHANNELS)[number]
+): Promise<BlueOceanSignalItem[]> {
+  try {
+    const url = `https://www.youtube.com/feeds/videos.xml?channel_id=${encodeURIComponent(
+      cfg.channelId
+    )}`;
+    const res = await fetchTextWithOptionalProxy(
+      url,
+      {
+        Accept: "application/atom+xml, application/xml, text/xml, */*",
+        "Accept-Language": cfg.site === "DE" ? "de-DE,de;q=0.9" : "en-GB,en;q=0.9",
+      },
+      8000
+    );
+    if (!res.ok || !res.text || !res.text.includes("<entry>")) return [];
+
+    const blocks = res.text.match(/<entry[\s>][\s\S]*?<\/entry>/gi) || [];
+    const out: BlueOceanSignalItem[] = [];
+
+    for (const block of blocks.slice(0, 4)) {
+      const title = extractTag(block, "title");
+      const linkMatch = block.match(/<link[^>]+href=["']([^"']+)["']/i);
+      const link = linkMatch ? linkMatch[1].trim() : "";
+      const videoId = extractTag(block, "yt:videoId");
+      const pubStr = extractTag(block, "published") || extractTag(block, "updated");
+      const rawDesc =
+        extractTag(block, "media:description") || extractTag(block, "summary");
+      const thumbMatch = block.match(/<media:thumbnail[^>]+url=["']([^"']+)["']/i);
+      const viewsMatch = block.match(/<media:statistics[^>]+views=["'](\d+)["']/i);
+      const authorName = extractTag(block, "name") || cfg.name;
+
+      if (!title || (!link && !videoId)) continue;
+      const finalUrl = link || `https://www.youtube.com/watch?v=${videoId}`;
+      const ts = pubStr ? Date.parse(pubStr) : Date.now();
+      const publishedAtMs = Number.isFinite(ts) ? ts : Date.now();
+      const views = viewsMatch ? Number.parseInt(viewsMatch[1], 10) : 0;
+
+      const cleanDesc = rawDesc
+        .replace(/https?:\/\/\S+/g, "")
+        .replace(/\s+/g, " ")
+        .trim()
+        .slice(0, 180);
+
+      const detectedNiche = classifyNicheCategory(`${title} ${cleanDesc}`);
+      const niche = detectedNiche !== "OTHER" ? detectedNiche : cfg.niche;
+      const productHint = extractYoutubeProductHint(title);
+
+      const hotKeywords = buildSignalHotKeywords({
+        title,
+        summary: cleanDesc,
+        site: cfg.site,
+        ukHint: cfg.site === "UK" ? productHint : "",
+        deHint: cfg.site === "DE" ? productHint : "",
+        niche,
+      });
+
+      const ageDays = Math.max(0, (Date.now() - publishedAtMs) / (24 * 3600 * 1000));
+      const recencyBonus = ageDays <= 7 ? 8 : ageDays <= 21 ? 4 : 0;
+      const viewsBonus =
+        views > 0 ? Math.min(12, Math.round(Math.log10(views + 10) * 2.2)) : 4;
+      const score = Math.min(93, Math.max(74, 72 + recencyBonus + viewsBonus));
+
+      const viewsBadge =
+        views >= 10000
+          ? `${(views / 1000).toFixed(1)}K 播放`
+          : views > 0
+          ? `${views.toLocaleString()} 播放`
+          : `${cfg.domain}`;
+
+      out.push({
+        id: `yt-${cfg.site}-${videoId || finalUrl}`,
+        channel: "YOUTUBE_REVIEWS",
+        channelLabel: "🎬 YouTube 测评",
+        nicheCategory: niche,
+        site: cfg.site,
+        sourceName: `YouTube · ${authorName}`,
+        title,
+        zhTitle: "",
+        summary:
+          cleanDesc ||
+          `[${cfg.domain}] 英德垂类测评频道最新实测视频，适合观察痛点吐槽与高转化配件卖点。`,
+        zhSummary: "",
+        url: finalUrl,
+        publishedAtMs,
+        publishedAtLabel: formatDateTime(publishedAtMs),
+        blueOceanScore: score,
+        demandBadge: `🎬 ${viewsBadge}`,
+        supplyGapBadge: "英德垂类测评带货前兆",
+        metricValue: views || publishedAtMs,
+        domainCategory: cfg.domain,
+        tags: [cfg.domain, authorName],
+        ukProbeTerm: hotKeywords.ukKeywords[0] || "",
+        deProbeTerm: hotKeywords.deKeywords[0] || "",
+        hotKeywords,
+        thumbnailUrl: thumbMatch ? thumbMatch[1].trim() : undefined,
+        authorName,
+      });
+
+      if (out.length >= 2) break;
+    }
+
+    return out;
+  } catch {
+    return [];
+  }
+}
+
+export async function fetchYoutubeReviewSignals(): Promise<BlueOceanSignalItem[]> {
+  const settled = await Promise.allSettled(
+    YOUTUBE_REVIEW_CHANNELS.map((ch) => fetchSingleYoutubeChannelRss(ch))
+  );
+  const all: BlueOceanSignalItem[] = [];
+  const seen = new Set<string>();
+
+  for (const r of settled) {
+    if (r.status !== "fulfilled") continue;
+    for (const item of r.value) {
+      if (seen.has(item.id)) continue;
+      seen.add(item.id);
+      all.push(item);
+    }
+  }
+
+  return all
+    .sort((a, b) => b.publishedAtMs - a.publishedAtMs)
+    .slice(0, 18);
+}
+
 async function performLiveBlueOceanFetch(
   nowMs = Date.now()
 ): Promise<PersistedBlueOceanStore> {
-  const [painGap, buyerForum, priceDrops, makerProto, diyGarden, weatherRes] =
-    await Promise.all([
-      fetchPainSupplyGapSignals(nowMs),
-      fetchBuyerForumQaSignals(),
-      fetchPriceDropAndSpilloverSignals(),
-      fetchMakerPrototypeSignals(),
-      fetchDiyGardenPainSignals(),
-      fetchWeatherTriggers(nowMs),
-    ]);
+  const [
+    painGap,
+    buyerForum,
+    priceDrops,
+    makerProto,
+    diyGarden,
+    youtubeReviews,
+    weatherRes,
+  ] = await Promise.all([
+    fetchPainSupplyGapSignals(nowMs),
+    fetchBuyerForumQaSignals(),
+    fetchPriceDropAndSpilloverSignals(),
+    fetchMakerPrototypeSignals(),
+    fetchDiyGardenPainSignals(),
+    fetchYoutubeReviewSignals(),
+    fetchWeatherTriggers(nowMs),
+  ]);
 
   const combined = [
     ...painGap,
@@ -1676,6 +1902,7 @@ async function performLiveBlueOceanFetch(
     ...priceDrops,
     ...makerProto,
     ...diyGarden,
+    ...youtubeReviews,
     ...weatherRes.items,
   ];
 
@@ -1690,7 +1917,7 @@ async function performLiveBlueOceanFetch(
   }
   if (toTranslate.length > 0) {
     try {
-      const tr = await translateBatchServer(toTranslate, { maxItems: 130 });
+      const tr = await translateBatchServer(toTranslate, { maxItems: 160 });
       for (const item of combined) {
         if (!item.zhTitle && item.title) {
           item.zhTitle = tr.translations[item.title] || item.title;
@@ -1767,6 +1994,7 @@ export async function getBlueOceanSignalsFeed(opts?: {
       priceDropCount: items.filter((i) => i.channel === "PRICE_DROP_SURGE").length,
       makerProtoCount: items.filter((i) => i.channel === "MAKER_PROTOTYPE").length,
       diyGardenCount: items.filter((i) => i.channel === "DIY_GARDEN").length,
+      youtubeCount: items.filter((i) => i.channel === "YOUTUBE_REVIEWS").length,
       weatherCount: items.filter((i) => i.channel === "WEATHER_TRIGGER").length,
       ukCount: items.filter((i) => i.site === "UK" || i.site === "BOTH").length,
       deCount: items.filter((i) => i.site === "DE" || i.site === "BOTH").length,

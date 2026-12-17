@@ -2,6 +2,21 @@
 
 All notable changes to **欧跨 ERP（Amazon UK & DE 跨境自研系统）** are documented in this file.
 
+## [2026-12-17] 蓝海情报与站外比价扩展：YouTube 英德测评 RSS + idealo.de 插件比价 + TikTok 手动解析
+
+### YouTube 英德测评频道 Atom RSS（12h 免费自动缓存）
+- **新增 `YOUTUBE_REVIEWS` 通道（`src/lib/blue-ocean-signals.ts`、`src/lib/blue-ocean-signals-server.ts`）**：并发拉取 9 个英德高活跃度家居、DIY、收纳清洁、园艺与数码测评频道官方 Atom RSS（`https://www.youtube.com/feeds/videos.xml?channel_id=...`），单源 8 秒容错，自动解析标题、链接、发布时间、播放量、摘要与封面，生成 UK/DE 词与 1688 找货词并纳入现有 12 小时 SQLite 缓存与批量中文翻译管道。
+- **蓝海雷达筛选胶囊（`src/components/BlueOceanRadarBoard.tsx`）**：新增「YouTube 测评」筛选胶囊与视频封面缩略图展示。
+
+### Chrome 插件 idealo.de 德国比价一键采集
+- **扩展插件权限与抓取引擎（`chrome-extension/manifest.json`、`content.js`、`popup.js`、`popup.html`）**：支持 `https://www.idealo.de/*`，优先解析页面内 `<script type="application/ld+json">` 中的 `Product` / `ItemList` 价格与商家数，兜底读取搜索结果卡片标题与欧元报价，过滤 `< €3` 的低价配件并计算德国站零售中位价、均价与价格区间。
+- **新建后端同步接口（`src/app/api/offsite-signals/idealo-push/route.ts`、`src/lib/cors.ts`）**：支持 CORS 预检与 `idealo.de` 来源放行，接收插件推送的报价样本后自动更新 `ProductResearch.offsiteMaxPriceEur`（取中位价）、点亮 `offsiteSources` 中的 `"idealo.de"`、写入德国价格带摘要至 `offsiteNotes` 并重新计算评估总分。
+
+### TikTok 手动解析（严格禁止定时/自动爬取）
+- **可选本地服务配置（`src/lib/local-scrapers.ts`、`src/app/api/settings/route.ts`、`src/app/api/system/ports/route.ts`、`src/components/ApiSettingsModal.tsx`）**：新增可选配置项 `LOCAL_TIKTOK_SCRAPER_URL`（默认 `http://localhost:8003`）与启停开关，支持对接开源 `Douyin_TikTok_Download_API` / `TikTok-Api`，默认不强制启动。
+- **仅限 POST 手动触发解析（`src/app/api/trends/tiktok-parse/route.ts`）**：严禁接入首页自动刷新或 12h 定时任务。单条视频链接优先尝试本地 8003 服务，未启动时自动降级调用 TikTok 官方公开 `oembed` 接口免 Key 提取文案、作者、所有 `#hashtag` 标签与封面；手动标签拉取仅在本地 8003 在线时执行，离线时返回清晰 Docker 启动提示。
+- **蓝海雷达前端入口（`src/components/BlueOceanRadarBoard.tsx`）**：工具栏新增「🎵 TikTok 手动解析（不自动爬取）」展开输入条，解析结果以卡片形式置顶展示，支持热词点击、方向标记与右侧「AI 深度联想与站内交叉验证」。
+
 ## [2026-12-16] 选品与算账核心引擎重构：FBA 单一真源 + 五维商业实战决策引擎 + 英德双站独立风控熔断
 
 ### FBA 尺寸分段与临界省费预警统一（Single Source of Truth）

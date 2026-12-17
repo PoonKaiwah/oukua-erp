@@ -19,14 +19,16 @@ function extractPort(urlStr: string, fallbackPort: number): number {
 export async function GET() {
   try {
     const cfg = await getLocalScrapersConfig();
-    const [amazonProbe, googleProbe] = await Promise.all([
+    const [amazonProbe, googleProbe, tiktokProbe] = await Promise.all([
       probeLocalScraperHealth("amazon", cfg.amazonUrl),
       probeLocalScraperHealth("google", cfg.googleUrl),
+      probeLocalScraperHealth("tiktok", cfg.tiktokUrl),
     ]);
 
     const appPort = Number(process.env.PORT || 3000);
     const amazonPort = extractPort(cfg.amazonUrl, 8001);
     const googlePort = extractPort(cfg.googleUrl, 8002);
+    const tiktokPort = extractPort(cfg.tiktokUrl, 8003);
 
     return NextResponse.json({
       checkedAt: new Date().toISOString(),
@@ -64,6 +66,22 @@ export async function GET() {
           detail: googleProbe.message,
           launchCommand:
             "docker run -p 8002:8000 ghcr.io/omkarcloud/google-scraper:latest",
+        },
+        {
+          id: "tiktok",
+          name: "TikTok 本地解析服务（可选 · 仅手动触发）",
+          port: tiktokPort,
+          url: cfg.tiktokUrl,
+          online: tiktokProbe.ok,
+          latencyMs: tiktokProbe.latencyMs,
+          statusText: tiktokProbe.ok
+            ? "在线就绪"
+            : cfg.tiktokEnabled
+            ? "未启动（已开启开关）"
+            : "可选未启动（支持 oEmbed 兜底）",
+          detail: tiktokProbe.message,
+          launchCommand:
+            "docker run -p 8003:80 evil0ctal/douyin_tiktok_download_api:latest",
         },
       ],
     });

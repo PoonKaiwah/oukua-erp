@@ -49,11 +49,16 @@ function clearBanner() {
 }
 
 function updateSyncButtonState() {
-  const hasItems =
+  const hasAmazonItems =
     extractedPayload &&
     Array.isArray(extractedPayload.items) &&
     extractedPayload.items.length > 0;
-  el.syncBtn.disabled = !(erpOnline && hasItems);
+  const hasIdealoPrices =
+    extractedPayload &&
+    extractedPayload.mode === "idealo" &&
+    Array.isArray(extractedPayload.prices) &&
+    extractedPayload.prices.length > 0;
+  el.syncBtn.disabled = !(erpOnline && (hasAmazonItems || hasIdealoPrices));
 }
 
 async function loadResearchList() {
@@ -123,14 +128,15 @@ async function loadResearchList() {
 
 function renderUnsupported(message) {
   extractedPayload = null;
-  el.modeTitle.textContent = "请在亚马逊英/德站使用";
+  el.modeTitle.textContent = "请在亚马逊英/德站或 idealo.de 使用";
   el.siteBadge.textContent = "未识别";
   el.modeSub.textContent =
-    message || "当前页面不是亚马逊英国站 (amazon.co.uk) 或德国站 (amazon.de)。";
+    message || "当前页面不是亚马逊英/德站 (amazon.co.uk / amazon.de) 或德国比价网 (idealo.de)。";
   el.previewContainer.innerHTML = `
     <div class="quick-sites">
-      <a href="https://www.amazon.co.uk/" target="_blank" rel="noreferrer">打开英国站 UK ↗</a>
-      <a href="https://www.amazon.de/" target="_blank" rel="noreferrer">打开德国站 DE ↗</a>
+      <a href="https://www.amazon.co.uk/" target="_blank" rel="noreferrer">英国站 UK ↗</a>
+      <a href="https://www.amazon.de/" target="_blank" rel="noreferrer">德国站 DE ↗</a>
+      <a href="https://www.idealo.de/" target="_blank" rel="noreferrer">idealo.de ↗</a>
     </div>
   `;
   updateSyncButtonState();
@@ -145,6 +151,63 @@ function renderExtractedData(data) {
 
   if (!data || data.mode === "unsupported" || data.mode === "other_amazon") {
     renderUnsupported(data?.message);
+    return;
+  }
+
+  if (data.mode === "idealo") {
+    const prices = Array.isArray(data.prices) ? data.prices : [];
+    const titles = Array.isArray(data.sampleTitles) ? data.sampleTitles : [];
+    el.modeTitle.textContent =
+      prices.length > 0
+        ? `德国比价模式：已提取 ${prices.length} 个欧元报价`
+        : "德国比价模式：未检测到有效报价（≥ €3）";
+    el.modeSub.textContent = data.keyword
+      ? `关键词「${data.keyword}」· 已过滤 <€3 低价配件，同步将自动更新德国站中位价并点亮 idealo.de`
+      : "已过滤 <€3 低价配件，同步将自动更新德国站中位价参考并点亮 idealo.de 信号";
+
+    if (prices.length === 0) {
+      el.previewContainer.innerHTML = `<div class="mode-sub">当前 idealo.de 页面暂未解析到有效商品价格，请进入搜索结果页或商品比价页后点击「重新识别」。</div>`;
+    } else {
+      el.previewContainer.innerHTML = `
+        <div class="spec-grid tabular">
+          <div class="spec-box">
+            <div class="spec-label">德国零售中位价 (P50)</div>
+            <div class="spec-val">€${Number(data.medianPrice || 0).toFixed(2)}</div>
+          </div>
+          <div class="spec-box">
+            <div class="spec-label">德国零售均价</div>
+            <div class="spec-val">€${Number(data.avgPrice || 0).toFixed(2)}</div>
+          </div>
+          <div class="spec-box">
+            <div class="spec-label">有效价格区间</div>
+            <div class="spec-val">€${Number(data.minPrice || 0).toFixed(2)} ~ €${Number(data.maxPrice || 0).toFixed(2)}</div>
+          </div>
+          <div class="spec-box">
+            <div class="spec-label">报价 / 商家数</div>
+            <div class="spec-val">${prices.length} 报价 · ${Number(data.offerCount || prices.length)} 商家</div>
+          </div>
+        </div>
+        ${
+          titles.length > 0
+            ? `<div class="preview-list">
+                ${titles
+                  .slice(0, 6)
+                  .map(
+                    (t, idx) => `
+                  <div class="preview-item">
+                    <div class="preview-info">
+                      <div class="preview-title">${idx + 1}. ${escapeHtml(t)}</div>
+                    </div>
+                  </div>
+                `
+                  )
+                  .join("")}
+              </div>`
+            : ""
+        }
+      `;
+    }
+    updateSyncButtonState();
     return;
   }
 
@@ -303,10 +366,10 @@ async function scanActiveTab() {
       return;
     }
 
-    const isAmazonUkDe =
-      /^https:\/\/www\.amazon\.(co\.uk|de)\//i.test(tab.url);
-    if (!isAmazonUkDe) {
-      renderUnsupported("当前标签页不是亚马逊英国站 (amazon.co.uk) 或德国站 (amazon.de)。");
+    const isSupportedSite =
+      /^https:\/\/www\.(amazon\.(co\.uk|de)|idealo\.de)\//i.test(tab.url);
+    if (!isSupportedSite) {
+      renderUnsupported("当前标签页不是亚马逊英/德站 (amazon.co.uk / amazon.de) 或德国比价网 (idealo.de)。");
       return;
     }
 
@@ -337,7 +400,14 @@ async function scanActiveTab() {
 }
 
 async function syncToErp() {
-  if (!extractedPayload || !extractedPayload.items || extractedPayload.items.length === 0) {
+  if (!extractedPayload) return;
+
+  const isIdealo = extractedPayload.mode === "idealo";
+  if (isIdealo) {
+    if (!Array.isArray(extractedPayload.prices) || extractedPayload.prices.length === 0) {
+      return;
+    }
+  } else if (!Array.isArray(extractedPayload.items) || extractedPayload.items.length === 0) {
     return;
   }
 
@@ -352,6 +422,43 @@ async function syncToErp() {
   el.syncBtn.textContent = "正在同步至 ERP...";
 
   try {
+    if (isIdealo) {
+      const res = await fetch(`${ERP_BASE_URL}/api/offsite-signals/idealo-push`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          researchId,
+          keyword: extractedPayload.keyword || "",
+          prices: extractedPayload.prices,
+          offerCount: extractedPayload.offerCount || extractedPayload.prices.length,
+          sampleTitles: extractedPayload.sampleTitles || [],
+          url: extractedPayload.url || "",
+        }),
+      });
+
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data?.error || `同步失败 (HTTP ${res.status})`);
+      }
+
+      showBanner(
+        "success",
+        `<strong>已同步 idealo.de 德国比价价格带至欧跨 ERP</strong><br/>` +
+          `课题「${escapeHtml(data.researchName)}」：德国参考中位价已更新为 <strong>€${Number(
+            data.medianPriceEur || 0
+          ).toFixed(2)}</strong>（区间 €${Number(data.minPriceEur || 0).toFixed(2)}–€${Number(
+            data.maxPriceEur || 0
+          ).toFixed(2)}），已点亮 <strong>idealo.de</strong> 信号 · 最新综合评分 ${
+            data.totalScore ?? "-"
+          } 分`
+      );
+
+      await loadResearchList();
+      return;
+    }
+
     const res = await fetch(`${ERP_BASE_URL}/api/competitors/batch`, {
       method: "POST",
       headers: {

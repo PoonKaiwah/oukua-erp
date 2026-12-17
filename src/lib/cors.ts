@@ -5,6 +5,8 @@ const ALLOWED_EXACT_ORIGINS = new Set([
   "https://www.amazon.de",
   "https://amazon.co.uk",
   "https://amazon.de",
+  "https://www.idealo.de",
+  "https://idealo.de",
   "http://localhost:3000",
   "http://127.0.0.1:3000",
 ]);

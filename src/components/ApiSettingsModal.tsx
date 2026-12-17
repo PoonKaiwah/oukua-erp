@@ -36,6 +36,8 @@ export interface SettingsStatus {
     enabled: boolean;
     amazonUrl: string;
     googleUrl: string;
+    tiktokEnabled?: boolean;
+    tiktokUrl?: string;
   };
   spApi: {
     configured: boolean;
@@ -90,6 +92,8 @@ export function ApiSettingsModal({ open, status, onClose, onSaved }: Props) {
   const [localScrapersEnabled, setLocalScrapersEnabled] = useState(true);
   const [localAmazonUrl, setLocalAmazonUrl] = useState("http://localhost:8001");
   const [localGoogleUrl, setLocalGoogleUrl] = useState("http://localhost:8002");
+  const [localTiktokEnabled, setLocalTiktokEnabled] = useState(false);
+  const [localTiktokUrl, setLocalTiktokUrl] = useState("http://localhost:8003");
   const [savingLocalScrapers, setSavingLocalScrapers] = useState(false);
   const [ports, setPorts] = useState<PortHealthItem[]>([]);
   const [checkingPorts, setCheckingPorts] = useState(false);
@@ -140,6 +144,10 @@ export function ApiSettingsModal({ open, status, onClose, onSaved }: Props) {
       );
       setLocalGoogleUrl(
         status.localScrapers?.googleUrl || "http://localhost:8002"
+      );
+      setLocalTiktokEnabled(status.localScrapers?.tiktokEnabled ?? false);
+      setLocalTiktokUrl(
+        status.localScrapers?.tiktokUrl || "http://localhost:8003"
       );
       setSpClientId("");
       setSpClientSecret("");
@@ -251,6 +259,8 @@ export function ApiSettingsModal({ open, status, onClose, onSaved }: Props) {
           localScrapersEnabled,
           localAmazonUrl: localAmazonUrl.trim() || "http://localhost:8001",
           localGoogleUrl: localGoogleUrl.trim() || "http://localhost:8002",
+          localTiktokEnabled,
+          localTiktokUrl: localTiktokUrl.trim() || "http://localhost:8003",
         },
         "本地开源采集服务地址已保存，正在刷新端口状态..."
       );
@@ -570,6 +580,29 @@ export function ApiSettingsModal({ open, status, onClose, onSaved }: Props) {
                   onChange={(e) => setLocalGoogleUrl(e.target.value)}
                   placeholder="http://localhost:8002"
                   className="w-full rounded-lg border border-[#E5E7EB] bg-white px-3 py-1.5 font-mono text-xs text-[#111827] focus:border-[#111827] focus:outline-none"
+                />
+              </div>
+              <div className="sm:col-span-2 rounded-lg border border-[#E5E7EB] bg-white p-2.5 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label className="inline-flex items-center gap-2 text-xs font-medium text-[#374151] cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={localTiktokEnabled}
+                      onChange={(e) => setLocalTiktokEnabled(e.target.checked)}
+                      className="h-3.5 w-3.5 rounded border-[#D1D5DB] text-[#111827]"
+                    />
+                    <span>启用本地 TikTok 解析服务（8003 · 可选，仅手动触发，不自动爬取）</span>
+                  </label>
+                  <span className="text-[10.5px] text-[#6B7280]">
+                    未启动时单条链接自动走官方 oEmbed
+                  </span>
+                </div>
+                <input
+                  type="text"
+                  value={localTiktokUrl}
+                  onChange={(e) => setLocalTiktokUrl(e.target.value)}
+                  placeholder="http://localhost:8003（对接 Douyin_TikTok_Download_API / TikTok-Api）"
+                  className="w-full rounded-lg border border-[#E5E7EB] bg-[#F9FAFB] px-3 py-1.5 font-mono text-xs text-[#111827] focus:border-[#111827] focus:bg-white focus:outline-none"
                 />
               </div>
             </div>

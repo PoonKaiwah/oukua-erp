@@ -4,16 +4,21 @@ export const LOCAL_SCRAPER_SETTING_KEYS = {
   ENABLED: "LOCAL_SCRAPERS_ENABLED",
   AMAZON_URL: "LOCAL_AMAZON_SCRAPER_URL",
   GOOGLE_URL: "LOCAL_GOOGLE_SCRAPER_URL",
+  TIKTOK_ENABLED: "LOCAL_TIKTOK_SCRAPER_ENABLED",
+  TIKTOK_URL: "LOCAL_TIKTOK_SCRAPER_URL",
 } as const;
 
 export const DEFAULT_LOCAL_AMAZON_URL = "http://localhost:8001";
 export const DEFAULT_LOCAL_GOOGLE_URL = "http://localhost:8002";
+export const DEFAULT_LOCAL_TIKTOK_URL = "http://localhost:8003";
 export const LOCAL_SCRAPER_TIMEOUT_MS = 5000;
 
 export interface LocalScrapersConfig {
   enabled: boolean;
   amazonUrl: string;
   googleUrl: string;
+  tiktokEnabled: boolean;
+  tiktokUrl: string;
 }
 
 export function normalizeLocalServiceUrl(
@@ -53,13 +58,25 @@ export async function getLocalScrapersConfig(): Promise<LocalScrapersConfig> {
         process.env.LOCAL_GOOGLE_SCRAPER_URL,
       DEFAULT_LOCAL_GOOGLE_URL
     );
+    const tiktokEnabledRaw = map.get(LOCAL_SCRAPER_SETTING_KEYS.TIKTOK_ENABLED);
+    const tiktokEnabled =
+      tiktokEnabledRaw === undefined || tiktokEnabledRaw === ""
+        ? false
+        : tiktokEnabledRaw.toLowerCase() === "true" || tiktokEnabledRaw === "1";
+    const tiktokUrl = normalizeLocalServiceUrl(
+      map.get(LOCAL_SCRAPER_SETTING_KEYS.TIKTOK_URL) ||
+        process.env.LOCAL_TIKTOK_SCRAPER_URL,
+      DEFAULT_LOCAL_TIKTOK_URL
+    );
 
-    return { enabled, amazonUrl, googleUrl };
+    return { enabled, amazonUrl, googleUrl, tiktokEnabled, tiktokUrl };
   } catch {
     return {
       enabled: true,
       amazonUrl: DEFAULT_LOCAL_AMAZON_URL,
       googleUrl: DEFAULT_LOCAL_GOOGLE_URL,
+      tiktokEnabled: false,
+      tiktokUrl: DEFAULT_LOCAL_TIKTOK_URL,
     };
   }
 }
@@ -116,7 +133,7 @@ async function fetchLocalJson<T = unknown>(
 }
 
 export async function probeLocalScraperHealth(
-  kind: "amazon" | "google",
+  kind: "amazon" | "google" | "tiktok",
   overrideUrl?: string
 ): Promise<{
   ok: boolean;
@@ -128,8 +145,18 @@ export async function probeLocalScraperHealth(
   const cfg = await getLocalScrapersConfig();
   const baseUrl = normalizeLocalServiceUrl(
     overrideUrl,
-    kind === "amazon" ? cfg.amazonUrl : cfg.googleUrl
+    kind === "amazon"
+      ? cfg.amazonUrl
+      : kind === "google"
+      ? cfg.googleUrl
+      : cfg.tiktokUrl
   );
+  const serviceName =
+    kind === "amazon"
+      ? "Amazon (omkarcloud)"
+      : kind === "google"
+      ? "Google 趋势/购物"
+      : "TikTok 本地解析 (可选)";
 
   const probePaths = ["/health", "/docs", "/"];
   let lastErr = "连接被拒绝（本地服务未启动）";
@@ -152,9 +179,7 @@ export async function probeLocalScraperHealth(
           url: baseUrl,
           latencyMs: totalLatency,
           status: res.status,
-          message: `已连接本地 ${
-            kind === "amazon" ? "Amazon (omkarcloud)" : "Google 趋势/购物"
-          } 采集服务（${baseUrl}，延迟 ${totalLatency}ms）`,
+          message: `已连接本地 ${serviceName} 采集服务（${baseUrl}，延迟 ${totalLatency}ms）`,
         };
       }
       if (p === "/" && res.status === 404) {
@@ -181,9 +206,12 @@ export async function probeLocalScraperHealth(
     url: baseUrl,
     latencyMs: totalLatency,
     status: lastStatus,
-    message: `未检测到本地 ${
-      kind === "amazon" ? "Amazon" : "Google"
-    } 服务（${baseUrl}）：${lastErr}。可在终端使用 Docker 一键启动该开源服务，或直接使用免费 Chrome 插件采集。`,
+    message:
+      kind === "tiktok"
+        ? `本地 TikTok 服务（${baseUrl}）未启动：${lastErr}。单条 TikTok 链接可直接走官方 oEmbed 免 Key 解析，无需强制启动。`
+        : `未检测到本地 ${
+            kind === "amazon" ? "Amazon" : "Google"
+          } 服务（${baseUrl}）：${lastErr}。可在终端使用 Docker 一键启动该开源服务，或直接使用免费 Chrome 插件采集。`,
   };
 }
 
@@ -405,5 +433,276 @@ export async function fetchLocalGoogleShopping(params: {
     ok: arr.length > 0 || prices.length > 0,
     prices,
     resultCount: arr.length,
+  };
+}
+
+export interface LocalTikTokVideoPayload {
+  id: string;
+  url: string;
+  title: string;
+  author: string;
+  thumbnailUrl?: string;
+  playCount: number;
+  diggCount: number;
+  commentCount: number;
+  shareCount: number;
+  createdAtMs?: number;
+  hashtags: string[];
+}
+
+function normalizeTikTokRecord(
+  raw: Record<string, unknown>,
+  fallbackUrl = ""
+): LocalTikTokVideoPayload | null {
+  const dataNode =
+    raw.data && typeof raw.data === "object" && !Array.isArray(raw.data)
+      ? (raw.data as Record<string, unknown>)
+      : raw;
+  const itemNode =
+    dataNode.aweme_detail && typeof dataNode.aweme_detail === "object"
+      ? (dataNode.aweme_detail as Record<string, unknown>)
+      : dataNode.itemInfo &&
+        typeof dataNode.itemInfo === "object" &&
+        (dataNode.itemInfo as Record<string, unknown>).itemStruct &&
+        typeof (dataNode.itemInfo as Record<string, unknown>).itemStruct === "object"
+      ? ((dataNode.itemInfo as Record<string, unknown>).itemStruct as Record<
+          string,
+          unknown
+        >)
+      : dataNode;
+
+  const title = String(
+    itemNode.desc || itemNode.title || itemNode.caption || ""
+  )
+    .replace(/\s+/g, " ")
+    .trim();
+  const id = String(
+    itemNode.aweme_id || itemNode.id || itemNode.video_id || ""
+  ).trim();
+  if (!title && !id) return null;
+
+  const authorObj =
+    itemNode.author && typeof itemNode.author === "object"
+      ? (itemNode.author as Record<string, unknown>)
+      : null;
+  const author = String(
+    authorObj?.nickname ||
+      authorObj?.unique_id ||
+      authorObj?.uniqueId ||
+      itemNode.author_name ||
+      itemNode.author ||
+      "TikTok Creator"
+  ).trim();
+
+  const statsObj =
+    itemNode.statistics && typeof itemNode.statistics === "object"
+      ? (itemNode.statistics as Record<string, unknown>)
+      : itemNode.stats && typeof itemNode.stats === "object"
+      ? (itemNode.stats as Record<string, unknown>)
+      : itemNode;
+
+  const playCount = Number(
+    statsObj.play_count ?? statsObj.playCount ?? statsObj.views ?? 0
+  ) || 0;
+  const diggCount = Number(
+    statsObj.digg_count ?? statsObj.diggCount ?? statsObj.likes ?? 0
+  ) || 0;
+  const commentCount = Number(
+    statsObj.comment_count ?? statsObj.commentCount ?? statsObj.comments ?? 0
+  ) || 0;
+  const shareCount = Number(
+    statsObj.share_count ?? statsObj.shareCount ?? statsObj.shares ?? 0
+  ) || 0;
+
+  const videoObj =
+    itemNode.video && typeof itemNode.video === "object"
+      ? (itemNode.video as Record<string, unknown>)
+      : null;
+  const coverObj =
+    videoObj?.cover && typeof videoObj.cover === "object"
+      ? (videoObj.cover as Record<string, unknown>)
+      : null;
+  const coverUrlList = Array.isArray(coverObj?.url_list)
+    ? coverObj?.url_list
+    : [];
+  const thumbnailUrl = String(
+    coverUrlList[0] ||
+      videoObj?.cover ||
+      itemNode.cover ||
+      itemNode.thumbnail_url ||
+      ""
+  ).trim();
+
+  const createRaw = Number(itemNode.create_time ?? itemNode.createTime ?? 0);
+  const createdAtMs =
+    Number.isFinite(createRaw) && createRaw > 0
+      ? createRaw > 1e12
+        ? createRaw
+        : createRaw * 1000
+      : undefined;
+
+  const tagSet = new Set<string>();
+  const matches = title.match(/#([A-Za-z0-9ÄÖÜäöüß_]+)/g) || [];
+  for (const m of matches) {
+    const clean = m.slice(1).trim();
+    if (clean.length >= 2) tagSet.add(clean);
+  }
+  const challenges = Array.isArray(itemNode.challenges)
+    ? itemNode.challenges
+    : Array.isArray(itemNode.text_extra)
+    ? itemNode.text_extra
+    : [];
+  for (const ch of challenges) {
+    if (ch && typeof ch === "object") {
+      const rec = ch as Record<string, unknown>;
+      const tagName = String(
+        rec.title || rec.hashtag_name || rec.hashtagName || ""
+      ).trim();
+      if (tagName.length >= 2) tagSet.add(tagName);
+    }
+  }
+
+  const shareUrl = String(
+    itemNode.share_url || itemNode.url || fallbackUrl || ""
+  ).trim();
+  const finalUrl =
+    shareUrl ||
+    (id ? `https://www.tiktok.com/@${encodeURIComponent(author)}/video/${id}` : "");
+
+  return {
+    id: id || finalUrl,
+    url: finalUrl,
+    title: title || `TikTok 视频 ${id}`,
+    author,
+    thumbnailUrl: thumbnailUrl || undefined,
+    playCount,
+    diggCount,
+    commentCount,
+    shareCount,
+    createdAtMs,
+    hashtags: Array.from(tagSet).slice(0, 12),
+  };
+}
+
+/**
+ * Local TikTok Manual Parser (Douyin_TikTok_Download_API / TikTok-Api on port 8003).
+ * STRICTLY manual on-demand only; never invoked by background/cron jobs.
+ */
+export async function fetchLocalTikTokVideo(
+  videoUrl: string
+): Promise<{ ok: boolean; video: LocalTikTokVideoPayload | null; error?: string }> {
+  const cfg = await getLocalScrapersConfig();
+  if (!cfg.tiktokEnabled) {
+    return { ok: false, video: null, error: "local_tiktok_disabled" };
+  }
+
+  const endpoints = [
+    `${cfg.tiktokUrl}/api/hybrid/video_data?url=${encodeURIComponent(videoUrl)}&minimal=false`,
+    `${cfg.tiktokUrl}/api/tiktok/web/fetch_one_video?url=${encodeURIComponent(videoUrl)}`,
+    `${cfg.tiktokUrl}/video?url=${encodeURIComponent(videoUrl)}`,
+  ];
+
+  let lastErr = "local_tiktok_unreachable";
+  for (const ep of endpoints) {
+    const res = await fetchLocalJson<Record<string, unknown>>(ep, {
+      timeoutMs: LOCAL_SCRAPER_TIMEOUT_MS,
+    });
+    if (res.ok && res.data && typeof res.data === "object") {
+      const normalized = normalizeTikTokRecord(res.data, videoUrl);
+      if (normalized) {
+        return { ok: true, video: normalized };
+      }
+    } else if (res.error) {
+      lastErr = res.error;
+    }
+  }
+
+  return { ok: false, video: null, error: lastErr };
+}
+
+export async function fetchLocalTikTokHashtag(params: {
+  hashtag: string;
+  site?: "UK" | "DE";
+  count?: number;
+}): Promise<{
+  ok: boolean;
+  videos: LocalTikTokVideoPayload[];
+  localUrl: string;
+  enabled: boolean;
+  error?: string;
+}> {
+  const cfg = await getLocalScrapersConfig();
+  if (!cfg.tiktokEnabled) {
+    return {
+      ok: false,
+      videos: [],
+      localUrl: cfg.tiktokUrl,
+      enabled: false,
+      error: "local_tiktok_disabled",
+    };
+  }
+
+  const cleanTag = params.hashtag.replace(/^#+/, "").trim();
+  const count = String(params.count ?? 8);
+  const region = params.site === "DE" ? "DE" : "GB";
+
+  const endpoints = [
+    `${cfg.tiktokUrl}/api/tiktok/web/fetch_hashtag_video?hashtag=${encodeURIComponent(
+      cleanTag
+    )}&count=${count}&region=${region}`,
+    `${cfg.tiktokUrl}/hashtag?name=${encodeURIComponent(cleanTag)}&count=${count}&region=${region}`,
+    `${cfg.tiktokUrl}/api/hashtag/${encodeURIComponent(cleanTag)}?count=${count}`,
+  ];
+
+  let lastErr = "local_tiktok_unreachable";
+  for (const ep of endpoints) {
+    const res = await fetchLocalJson<unknown>(ep, {
+      timeoutMs: 6500,
+    });
+    if (!res.ok || !res.data) {
+      if (res.error) lastErr = res.error;
+      continue;
+    }
+    const raw = res.data as Record<string, unknown> | unknown[];
+    const dataNode =
+      !Array.isArray(raw) && raw.data && typeof raw.data === "object"
+        ? (raw.data as Record<string, unknown>)
+        : !Array.isArray(raw)
+        ? raw
+        : null;
+    const list = Array.isArray(raw)
+      ? raw
+      : Array.isArray(dataNode?.itemList)
+      ? (dataNode.itemList as unknown[])
+      : Array.isArray(dataNode?.aweme_list)
+      ? (dataNode.aweme_list as unknown[])
+      : Array.isArray(dataNode?.videos)
+      ? (dataNode.videos as unknown[])
+      : Array.isArray(dataNode?.items)
+      ? (dataNode.items as unknown[])
+      : [];
+
+    const videos: LocalTikTokVideoPayload[] = [];
+    for (const entry of list) {
+      if (!entry || typeof entry !== "object") continue;
+      const norm = normalizeTikTokRecord(entry as Record<string, unknown>);
+      if (norm) videos.push(norm);
+    }
+    if (videos.length > 0) {
+      return {
+        ok: true,
+        videos: videos.slice(0, 8),
+        localUrl: cfg.tiktokUrl,
+        enabled: true,
+      };
+    }
+  }
+
+  return {
+    ok: false,
+    videos: [],
+    localUrl: cfg.tiktokUrl,
+    enabled: true,
+    error: lastErr,
   };
 }

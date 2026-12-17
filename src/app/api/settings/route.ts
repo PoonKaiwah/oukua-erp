@@ -10,6 +10,7 @@ import { getAiGuardStatus, setAiCostSafeLock } from "@/lib/ai-guard";
 import {
   DEFAULT_LOCAL_AMAZON_URL,
   DEFAULT_LOCAL_GOOGLE_URL,
+  DEFAULT_LOCAL_TIKTOK_URL,
   getLocalScrapersConfig,
   LOCAL_SCRAPER_SETTING_KEYS,
   normalizeLocalServiceUrl,
@@ -124,6 +125,8 @@ export async function PUT(request: NextRequest) {
       localScrapersEnabled?: boolean;
       localAmazonUrl?: string;
       localGoogleUrl?: string;
+      localTiktokEnabled?: boolean;
+      localTiktokUrl?: string;
     };
 
     const upserts: Array<{ key: string; value: string }> = [];
@@ -150,6 +153,21 @@ export async function PUT(request: NextRequest) {
         value: normalizeLocalServiceUrl(
           body.localGoogleUrl,
           DEFAULT_LOCAL_GOOGLE_URL
+        ),
+      });
+    }
+    if (typeof body.localTiktokEnabled === "boolean") {
+      upserts.push({
+        key: LOCAL_SCRAPER_SETTING_KEYS.TIKTOK_ENABLED,
+        value: body.localTiktokEnabled ? "true" : "false",
+      });
+    }
+    if (typeof body.localTiktokUrl === "string") {
+      upserts.push({
+        key: LOCAL_SCRAPER_SETTING_KEYS.TIKTOK_URL,
+        value: normalizeLocalServiceUrl(
+          body.localTiktokUrl,
+          DEFAULT_LOCAL_TIKTOK_URL
         ),
       });
     }
