@@ -53,6 +53,7 @@ export interface AmazonSizeTierResult {
   deFeeEur: number;
   maxAllowedDimsCm: [number, number, number];
   maxAllowedWeightG: number;
+  dataSource: "CALCULATED";
   thresholdAlert: SizeTierThresholdAlert | null;
   thresholdAlerts: SizeTierThresholdAlert[];
 }
@@ -424,6 +425,7 @@ export function getAmazonSizeTier(
     deFeeEur: fees.de,
     maxAllowedDimsCm: [matched.maxL, matched.maxW, matched.maxH],
     maxAllowedWeightG: matched.maxWeightG,
+    dataSource: "CALCULATED",
     thresholdAlert: thresholdAlerts[0] ?? null,
     thresholdAlerts,
   };

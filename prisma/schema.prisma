@@ -60,9 +60,13 @@ model ProductResearch {
   widthCm              Float   @default(0)
   heightCm             Float   @default(0)
   weightG              Float   @default(0)
-  shippingRateRmbPerKg Float   @default(18)
-  airFreightRateRmbPerKg Float @default(48) // 150件空派测款运费单价 (RMB/kg)
-  peakSeasonStartDate  String  @default("") // YYYY-MM-DD 目标旺季首日
+  shippingRateRmbPerKg  Float   @default(18)
+  airFreightRateRmbPerKg Float  @default(48) // 150件空派测款运费单价 (RMB/kg)
+  strategyTrack         String  @default("SEA_LONG_TERM") // SEA_LONG_TERM | AIR_FAST_TRACK
+  airFreightPricePerKg  Float   @default(58) // 空运 DDP 单价 RMB/kg
+  eventWindowDays       Int     @default(45) // 政策/召回/气象红利预计持续天数
+  packingSecondsPerUnit Int     @default(60) // 国内自打包/组装/贴标单件耗时（秒）
+  peakSeasonStartDate   String  @default("") // YYYY-MM-DD 目标旺季首日
   supplierLeadTimeDays Int     @default(7)  // 1688 预计交期（天）
   ukTargetPriceGbp     Float   @default(0)
   ukExchangeRate       Float   @default(9.2)
@@ -96,6 +100,8 @@ model ProductResearch {
   vetoReasons         String   @default("[]")
 
   competitors         Competitor[]
+  snapshots           CompetitorSnapshot[]
+  calibrationRecords  ModelCalibrationRecord[]
   vocReviews          VocReview[]
   product             Product?
 
@@ -487,4 +493,43 @@ model TranslationCache {
 
   @@index([sourceLang])
   @@map("translation_cache")
+}
+
+// T0 vs T+14 天跨时间竞品复采快照表（用于双截面价格/竞争漂移监测）
+model CompetitorSnapshot {
+  id                   String          @id @default(cuid())
+  researchId           String
+  research             ProductResearch @relation(fields: [researchId], references: [id], onDelete: Cascade)
+  site                 String          // UK | DE
+  cleanCount           Int             @default(0)
+  medianPrice          Float           @default(0)
+  p25Price             Float           @default(0)
+  medianReviews        Float           @default(0)
+  recent90dCount       Int             @default(0)
+  cnSellerRatioPct     Float           @default(0)
+  avgMonthlyNewReviews Float           @default(0)
+  createdAt            DateTime        @default(now())
+
+  @@index([researchId, site, createdAt])
+  @@map("competitor_snapshots")
+}
+
+// 实盘闭环自校准表（记录真实出单均价、退货率、CPC 与头程单价，自动覆盖默认先验参数）
+model ModelCalibrationRecord {
+  id                  String           @id @default(cuid())
+  researchId          String?
+  research            ProductResearch? @relation(fields: [researchId], references: [id], onDelete: SetNull)
+  categoryTag         String
+  site                String           // UK | DE
+  actualAvgPrice      Float            @default(0)
+  actualReturnRatePct Float            @default(0)
+  actualAvgCpc        Float            @default(0)
+  actualFreightPerKg  Float            @default(0)
+  notes               String?
+  isActive            Boolean          @default(true)
+  createdAt           DateTime         @default(now())
+
+  @@index([site, isActive, categoryTag])
+  @@index([researchId])
+  @@map("model_calibration_records")
 }

@@ -15,8 +15,26 @@ import {
   type MarketplaceEvaluation,
   type SeaFreightScoring4DResult,
 } from "./scoring-engine";
+import {
+  evaluateDualMarketplaceQuant,
+  type CalibrationPrior,
+  type DualMarketplaceQuantDecision,
+  type MarketplaceQuantAnalysis,
+  type QuantVerdict,
+  type StrategyTrack,
+} from "./quant-decision-engine";
+import type { CompetitorSnapshotLike } from "./competitor-cleaner";
 
-export type { FiveDimensionBreakdown, MarketplaceEvaluation };
+export type {
+  FiveDimensionBreakdown,
+  MarketplaceEvaluation,
+  CalibrationPrior,
+  DualMarketplaceQuantDecision,
+  MarketplaceQuantAnalysis,
+  QuantVerdict,
+  StrategyTrack,
+  CompetitorSnapshotLike,
+};
 
 export interface BundleSchemeItem {
   id: string;
@@ -228,6 +246,15 @@ export interface ResearchFormInput {
   weightG: number;
   shippingRateRmbPerKg: number;
   airFreightRateRmbPerKg?: number;
+  strategyTrack?: StrategyTrack;
+  airFreightPricePerKg?: number;
+  eventWindowDays?: number;
+  packingSecondsPerUnit?: number;
+  snapshots?: CompetitorSnapshotLike[];
+  calibrationPriors?: {
+    uk?: CalibrationPrior | null;
+    de?: CalibrationPrior | null;
+  };
   peakSeasonStartDate?: string;
   supplierLeadTimeDays?: number;
   ukTargetPriceGbp: number;
@@ -388,6 +415,8 @@ export interface EvaluationResult {
   scoring5D: FiveDimensionBreakdown;
   ukEvaluation: MarketplaceEvaluation;
   deEvaluation: MarketplaceEvaluation;
+  quantDecision: DualMarketplaceQuantDecision;
+  sortPriorityKey: number;
   strategyBadge: string;
   rawScore: number;
   isGradeCapped: boolean;
@@ -1267,23 +1296,61 @@ export function evaluateResearch(
 
   const isPendingCompetitors = onsite.sampleCount === 0;
   const rawScore = primaryEval.rawScore;
-  const isGradeCapped =
-    !isPendingCompetitors && !isVetoed && primaryEval.isGradeCapped;
 
-  const totalScore = isPendingCompetitors
-    ? scoring5D.demandCycle.score + scoring5D.compliancePhysics.score
-    : isVetoed
-    ? 0
-    : rawScore;
+  // 2b. 投研级量化决策引擎（竞品降噪、生态位空洞、耦合蒙特卡洛、12月现金流与双轨硬门禁）
+  const quantDecision = evaluateDualMarketplaceQuant(input, {
+    snapshots: input.snapshots,
+    calibrationPriors: input.calibrationPriors,
+    referenceDate,
+  });
+
+  // Backward-compatible mapping: GO -> S/A, CONDITIONAL -> C, REJECT -> VETO, PENDING -> PENDING_COMPETITORS
+  const primaryQuant =
+    quantDecision.primarySite === "DE" ? quantDecision.de : quantDecision.uk;
+  const effectiveVetoed =
+    isVetoed || quantDecision.overallVerdict === "REJECT";
+  const effectiveVetoReasons = [...vetoReasons];
+  if (quantDecision.overallVerdict === "REJECT") {
+    for (const g of primaryQuant.failedHardGates) {
+      const msg = `[${primaryQuant.site} 硬门禁] ${g.title}：${g.reason}`;
+      if (!effectiveVetoReasons.includes(msg)) {
+        effectiveVetoReasons.push(msg);
+      }
+    }
+  }
 
   let grade: EvaluationGrade = "VETO";
-  if (isPendingCompetitors) {
+  if (quantDecision.overallVerdict === "PENDING") {
     grade = "PENDING_COMPETITORS";
-  } else if (isVetoed) {
+  } else if (effectiveVetoed) {
     grade = "VETO";
+  } else if (quantDecision.overallVerdict === "CONDITIONAL") {
+    grade = "C";
   } else {
-    grade = primaryEval.grade;
+    // GO -> S (high ROIC & Monte Carlo confidence) or A
+    grade =
+      primaryQuant.cashflow.annualizedRoicPct >= 120 &&
+      primaryQuant.monteCarlo.profitProbabilityPct >= 85
+        ? "S"
+        : "A";
   }
+
+  const isGradeCapped =
+    grade === "C" &&
+    (primaryEval.isGradeCapped || primaryQuant.conditionalGates.length > 0);
+  if (primaryQuant.conditionalGates.length > 0) {
+    for (const cg of primaryQuant.conditionalGates) {
+      const msg = `[${primaryQuant.site} 条件门禁] ${cg.title}：${cg.reason}`;
+      if (!capReasons.includes(msg)) capReasons.push(msg);
+    }
+  }
+
+  const totalScore =
+    grade === "PENDING_COMPETITORS"
+      ? scoring5D.demandCycle.score + scoring5D.compliancePhysics.score
+      : grade === "VETO"
+      ? 0
+      : rawScore;
 
   // Dual-site launch strategy badge
   let strategyBadge = "⏳ 待补充站内竞品";
@@ -1367,8 +1434,8 @@ export function evaluateResearch(
     onsite,
     profit,
     seaFreight,
-    isVetoed,
-    vetoReasons,
+    isVetoed: effectiveVetoed,
+    vetoReasons: effectiveVetoReasons,
     scores: {
       offsiteTotal,
       offsiteTrend,
@@ -1383,15 +1450,20 @@ export function evaluateResearch(
     scoring5D,
     ukEvaluation,
     deEvaluation,
-    strategyBadge,
+    quantDecision,
+    sortPriorityKey: quantDecision.sortPriorityKey,
+    strategyBadge:
+      quantDecision.portfolioRecommendation.bestPlanKey !== "HOLD"
+        ? quantDecision.portfolioRecommendation.label
+        : strategyBadge,
     rawScore,
     isGradeCapped,
     capReasons,
     totalScore,
     grade,
-    gradeLabel: isGradeCapped ? "C级 · 触发风控熔断" : meta.fullLabel,
+    gradeLabel: isGradeCapped ? "C级 · 条件通行（需整改）" : meta.fullLabel,
     actionAdvice: isGradeCapped
-      ? "先按上方风控熔断原因优化定价/成本或补齐微创新护城河，解除熔断后再立项"
+      ? "先按条件门禁与逆向破局方案优化采购/尺寸/差异化后再立项"
       : meta.action,
     diagnosisText: diagnosisParts.join(" "),
   };

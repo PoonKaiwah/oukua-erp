@@ -30,3 +30,9 @@ description: 欧跨 ERP（Amazon 英国站 & 德国站）全栈开发与跨境�
 ## 3. 英德硬性合规与证据闸门（Compliance & Evidence Gate）
 - 涉及英国（UKCA、锂电/带电认证、英标插头、英代）与德国（VerpackG 包装法、WEEE 电子回收、PPWR 包装法规、CE、欧代）的合规字段，必须区分为**「法定硬性要求（STATUTORY）」**与**「AI 辅助建议（AI_SUGGESTED）」**，禁止混淆。
 - 运营工作台中的所有广告调优建议、补货建议均采用**「人工确认闸门（Human-in-the-Loop）」**模式，仅生成待审核建议单，不自动执行外部变更。
+
+## 4. 代码更新与本地启动脚本维护铁律
+- 项目根目录下的 `启动欧跨ERP.command` 是用户日常双击启动本地服务的唯一入口（默认检测 `.next/BUILD_ID` 并优先使用 `npm run start` 极速生产模式）。
+- **每次更新代码后必须同步检查与维护**：
+  1. 执行 `npm run build` 刷新生产构建产物，确保用户下次双击 `启动欧跨ERP.command` 运行的是最新代码；
+  2. 如本次改动涉及数据库模型（`prisma/schema.prisma`）、依赖变更、环境变量、默认端口或新增本地服务/启动步骤，必须同步更新 `启动欧跨ERP.command` 并保持可执行权限（`chmod +x`）。

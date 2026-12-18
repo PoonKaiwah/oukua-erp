@@ -2,6 +2,29 @@
 
 All notable changes to **欧跨 ERP（Amazon UK & DE 跨境自研系统）** are documented in this file.
 
+## [2026-12-18] 执行包 A：终极选品量化决策引擎与数据层重构（纯后端与模型层）
+
+### 数据模型无损扩展（`prisma/schema.prisma`）
+- **`ProductResearch` 新增双轨与人效字段**：`strategyTrack`（默认 `SEA_LONG_TERM` / 可选 `AIR_FAST_TRACK`）、`airFreightPricePerKg`（默认 `58` RMB/kg）、`eventWindowDays`（默认 `45` 天）、`packingSecondsPerUnit`（默认 `60` 秒），并同步更新 `seed-data.ts` 与 `research-serializer.ts`。
+- **新增 `CompetitorSnapshot` 表**：记录 T0 vs T+14 天 UK/DE 跨时间竞品清洗快照（`cleanCount`、`medianPrice`、`p25Price`、`medianReviews`、`recent90dCount`、`cnSellerRatioPct`、`avgMonthlyNewReviews`）。
+- **新增 `ModelCalibrationRecord` 表**：实盘闭环自校准表（`categoryTag`、`site`、`actualAvgPrice`、`actualReturnRatePct`、`actualAvgCpc`、`actualFreightPerKg`、`isActive`），激活后自动覆盖模型先验并标注 `CALIBRATED`。
+
+### 英德 FBA 单一真源与核心量化引擎
+- **FBA 尺寸分段单一真源（`src/lib/fba-size-tier.ts`、`erp-rules-engine.ts`、`fba-estimator.ts`）**：统一使用 `getAmazonSizeTier` 严格区分 UK（£）与 DE（€）费率表、`/5000` 体积重及 ≤ `2.0cm` / ≤ `40g` 降档省费预警，并标注 `dataSource: "CALCULATED"`。
+- **竞品降噪、抄款潮与漂移清洗引擎（`src/lib/competitor-cleaner.ts`）**：按 UK/DE 严格隔离，依次剔除广告位、重复 ASIN、僵尸样本、关键词词根不相关噪点及 IQR 价格离群值；严格拆分「真弱竞品（>180 天老弱残兵）」与「近 90 天同价段抄款内卷潮（`stampedeRisk`）」；结合历史快照输出 `driftMetrics` 与 0–100 数据置信度 `dataConfidencePct`。
+- **三段价格生态位空洞与竞争结构引擎（`src/lib/niche-pocket-analyzer.ts`）**：按低价卷王带 / 主流腰部带 / 品质溢价带三分位独立计算防御硬度与空洞机会指数并输出 `recommendedPocket`，同步计算 `salesToReviewRatio`、腰部长尾存活率 `tailSurvivalRatePct`、Amazon 自营占位、CN 卖家占比、变体压货预警、页面质量代差及评论追赶周期 `reviewCatchupMonths`。
+- **投研级量化决策核心（`src/lib/quant-decision-engine.ts` & `src/lib/evaluation.ts`）**：
+  - 实现海运长线 / 空运快反双轨成本、德国 `min(清洗中位价, idealo.de)` 双锚点定价、500 件固定认证摊销、PPC 第一性原理 CPC 生存矩阵（CVR 6%/8%/10%）及国内手工打包人效（`< ¥80/h` 预警）。
+  - 实现确定性种子（Mulberry32）1,000 次四剧本耦合蒙特卡洛（常态 55% / 价格战 20% / 退货雪崩 15% / 物流延误或窗口失效 10%），输出盈利概率、`p50MarginPct`、`p10TailMarginPct` 与 `var95MaxLossRmb`。
+  - 实现海运 12 个月动态现金流（含 M3 冷启动、M4 二次补货死亡谷、14 天回款与 180/270 天库龄监测）与空运 60 天快反模型，计算峰值资金占用、现金流回正月份与年化 ROIC。
+  - 落地海运 6 条 / 空运 4 条硬红线门禁（输出 `GO | CONDITIONAL | REJECT | PENDING` 与 `gateChecks[]`）、4 条逆向破局求解方程（`solveActionableFixes`）及双站协同组合推荐（`portfolioRecommendation`），同时在 `evaluation.ts` 保留全部向后兼容字段与 `sortPriorityKey`。
+
+### 新增后端 API 路由与启动脚本同步
+- `GET/POST /api/research/[id]/snapshot`：保存当前 UK/DE 清洗快照并返回双截面漂移对比。
+- `GET/POST/DELETE /api/calibration`：管理实盘校准记录。
+- `POST /api/research/portfolio-cashflow`：多项目 12 个月现金流联合叠加模拟与预算穿仓预警。
+- 同步升级本地双击启动脚本 `启动欧跨ERP.command`（支持自动检测 `prisma/schema.prisma` 变更并无损同步 SQLite）。
+
 ## [2026-12-17] 蓝海情报与站外比价扩展：YouTube 英德测评 RSS + idealo.de 插件比价 + TikTok 手动解析
 
 ### YouTube 英德测评频道 Atom RSS（12h 免费自动缓存）

@@ -50,6 +50,19 @@ export function prepareResearchPersistenceData(
     weightG: toNonNegativeNumber(input.weightG, 0),
     shippingRateRmbPerKg: toNonNegativeNumber(input.shippingRateRmbPerKg, 18),
     airFreightRateRmbPerKg: toPositiveNumber(input.airFreightRateRmbPerKg, 48),
+    strategyTrack:
+      input.strategyTrack === "AIR_FAST_TRACK"
+        ? "AIR_FAST_TRACK"
+        : "SEA_LONG_TERM",
+    airFreightPricePerKg: toPositiveNumber(input.airFreightPricePerKg, 58),
+    eventWindowDays: Math.max(
+      5,
+      Math.round(toPositiveNumber(input.eventWindowDays, 45))
+    ),
+    packingSecondsPerUnit: Math.max(
+      5,
+      Math.round(toPositiveNumber(input.packingSecondsPerUnit, 60))
+    ),
     ukReturnRatePct: toNonNegativeNumber(input.ukReturnRatePct, 5),
     deReturnRatePct: toNonNegativeNumber(input.deReturnRatePct, 10),
     usValidated: Boolean(input.usValidated),
@@ -143,6 +156,10 @@ export function prepareResearchPersistenceData(
       weightG: normalizedInput.weightG,
       shippingRateRmbPerKg: normalizedInput.shippingRateRmbPerKg,
       airFreightRateRmbPerKg: normalizedInput.airFreightRateRmbPerKg ?? 48,
+      strategyTrack: normalizedInput.strategyTrack ?? "SEA_LONG_TERM",
+      airFreightPricePerKg: normalizedInput.airFreightPricePerKg ?? 58,
+      eventWindowDays: normalizedInput.eventWindowDays ?? 45,
+      packingSecondsPerUnit: normalizedInput.packingSecondsPerUnit ?? 60,
       peakSeasonStartDate: normalizedInput.peakSeasonStartDate || "",
       supplierLeadTimeDays: normalizedInput.supplierLeadTimeDays ?? 7,
       ukTargetPriceGbp: normalizedInput.ukTargetPriceGbp,

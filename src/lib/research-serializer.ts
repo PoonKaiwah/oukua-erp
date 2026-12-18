@@ -1,13 +1,20 @@
-import type { Competitor, Product, ProductResearch } from "@prisma/client";
+import type {
+  Competitor,
+  CompetitorSnapshot,
+  Product,
+  ProductResearch,
+} from "@prisma/client";
 import {
   evaluateResearch,
   type AiPackagingAdviceItem,
   type BundleAnalysisPayload,
+  type CalibrationPrior,
   type CompetitorInput,
   type CompliancePrecheckItem,
   type EvaluationResult,
   type ResearchFormInput,
   type ResearchStatus,
+  type StrategyTrack,
   type TargetSite,
   type TrendStatus,
 } from "./evaluation";
@@ -17,6 +24,7 @@ import { resolveLaunchDateAndDays } from "./listing-date-utils";
 export type ResearchWithRelations = ProductResearch & {
   competitors: Competitor[];
   product: Product | null;
+  snapshots?: CompetitorSnapshot[];
 };
 
 export interface SerializedResearch extends ResearchFormInput {
@@ -53,7 +61,21 @@ export function safeJsonTypedArray<T>(raw: string | null | undefined): T[] {
   }
 }
 
-export function serializeResearch(record: ResearchWithRelations): SerializedResearch {
+export function serializeResearch(
+  record: ResearchWithRelations
+): SerializedResearch {
+  return serializeResearchWithPriors(record);
+}
+
+export function serializeResearchWithPriors(
+  record: ResearchWithRelations,
+  options?: {
+    calibrationPriors?: {
+      uk?: CalibrationPrior | null;
+      de?: CalibrationPrior | null;
+    };
+  }
+): SerializedResearch {
   const competitors: CompetitorInput[] = record.competitors.map((c) => {
     const dateInfo = resolveLaunchDateAndDays({
       listingDate: c.listingDate,
@@ -148,6 +170,28 @@ export function serializeResearch(record: ResearchWithRelations): SerializedRese
     weightG: record.weightG,
     shippingRateRmbPerKg: record.shippingRateRmbPerKg,
     airFreightRateRmbPerKg: record.airFreightRateRmbPerKg ?? 48,
+    strategyTrack:
+      record.strategyTrack === "AIR_FAST_TRACK"
+        ? ("AIR_FAST_TRACK" as StrategyTrack)
+        : ("SEA_LONG_TERM" as StrategyTrack),
+    airFreightPricePerKg: record.airFreightPricePerKg ?? 58,
+    eventWindowDays: record.eventWindowDays ?? 45,
+    packingSecondsPerUnit: record.packingSecondsPerUnit ?? 60,
+    snapshots: Array.isArray(record.snapshots)
+      ? record.snapshots.map((s) => ({
+          id: s.id,
+          site: s.site,
+          cleanCount: s.cleanCount,
+          medianPrice: s.medianPrice,
+          p25Price: s.p25Price,
+          medianReviews: s.medianReviews,
+          recent90dCount: s.recent90dCount,
+          cnSellerRatioPct: s.cnSellerRatioPct,
+          avgMonthlyNewReviews: s.avgMonthlyNewReviews,
+          createdAt: s.createdAt.toISOString(),
+        }))
+      : undefined,
+    calibrationPriors: options?.calibrationPriors,
     peakSeasonStartDate: record.peakSeasonStartDate || "",
     supplierLeadTimeDays: record.supplierLeadTimeDays ?? 7,
     ukTargetPriceGbp: record.ukTargetPriceGbp,

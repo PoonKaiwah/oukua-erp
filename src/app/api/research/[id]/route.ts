@@ -1,8 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import type { ResearchFormInput } from "@/lib/evaluation";
+import type { CalibrationPrior, ResearchFormInput } from "@/lib/evaluation";
 import { prepareResearchPersistenceData } from "@/lib/seed-data";
-import { serializeResearch } from "@/lib/research-serializer";
+import { serializeResearchWithPriors } from "@/lib/research-serializer";
 import {
   normalizeAndDedupeCompetitors,
   normalizedRowsToCompetitorInputs,
@@ -15,25 +15,71 @@ interface RouteContext {
   params: Promise<{ id: string }>;
 }
 
+async function resolveActiveCalibrationPriors(researchId: string): Promise<{
+  uk: CalibrationPrior | null;
+  de: CalibrationPrior | null;
+}> {
+  try {
+    const records = await prisma.modelCalibrationRecord.findMany({
+      where: {
+        isActive: true,
+        OR: [{ researchId }, { researchId: null }],
+      },
+      orderBy: { createdAt: "desc" },
+    });
+    const pick = (site: "UK" | "DE"): CalibrationPrior | null => {
+      const exact = records.find(
+        (r) => r.site.toUpperCase() === site && r.researchId === researchId
+      );
+      const fallback = records.find(
+        (r) => r.site.toUpperCase() === site && !r.researchId
+      );
+      const hit = exact || fallback;
+      if (!hit) return null;
+      return {
+        id: hit.id,
+        categoryTag: hit.categoryTag,
+        site,
+        actualAvgPrice: hit.actualAvgPrice,
+        actualReturnRatePct: hit.actualReturnRatePct,
+        actualAvgCpc: hit.actualAvgCpc,
+        actualFreightPerKg: hit.actualFreightPerKg,
+        notes: hit.notes,
+        isActive: hit.isActive,
+      };
+    };
+    return { uk: pick("UK"), de: pick("DE") };
+  } catch {
+    return { uk: null, de: null };
+  }
+}
+
 export async function GET(_request: NextRequest, context: RouteContext) {
   try {
     const { id } = await context.params;
-    const record = await prisma.productResearch.findUnique({
-      where: { id },
-      include: {
-        competitors: {
-          orderBy: { monthlySales: "desc" },
+    const [record, calibrationPriors] = await Promise.all([
+      prisma.productResearch.findUnique({
+        where: { id },
+        include: {
+          competitors: {
+            orderBy: { monthlySales: "desc" },
+          },
+          snapshots: {
+            orderBy: { createdAt: "desc" },
+            take: 20,
+          },
+          product: true,
         },
-        product: true,
-      },
-    });
+      }),
+      resolveActiveCalibrationPriors(id),
+    ]);
 
     if (!record) {
       return NextResponse.json({ error: "未找到该选品调研记录" }, { status: 404 });
     }
 
     return NextResponse.json(
-      { item: serializeResearch(record) },
+      { item: serializeResearchWithPriors(record, { calibrationPriors }) },
       { headers: { "Cache-Control": "no-store, no-cache, must-revalidate" } }
     );
   } catch (error) {
@@ -77,12 +123,16 @@ export async function PUT(request: NextRequest, context: RouteContext) {
         },
         include: {
           competitors: { orderBy: { monthlySales: "desc" } },
+          snapshots: { orderBy: { createdAt: "desc" }, take: 20 },
           product: true,
         },
       });
     });
 
-    return NextResponse.json({ item: serializeResearch(updated) });
+    const calibrationPriors = await resolveActiveCalibrationPriors(id);
+    return NextResponse.json({
+      item: serializeResearchWithPriors(updated, { calibrationPriors }),
+    });
   } catch (error) {
     console.error("PUT /api/research/[id] error:", error);
     const detail = error instanceof Error ? error.message : "";
