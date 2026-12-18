@@ -2,6 +2,8 @@ import { prisma } from "./prisma";
 import { buildCardCycleMeta } from "./cycle-meta";
 import { fetchTextWithOptionalProxy } from "./proxy-fetch";
 import { translateBatchServer } from "./translate-server";
+import { filterGoogleTrendCandidates } from "./trends-noise-filter";
+import { readTrendsCustomBlocklist } from "./trends-blocklist-server";
 import {
   isNonCommercialNoise,
   type RadarCategory,
@@ -101,7 +103,10 @@ async function fetchGoogleTrendsRssLive(
   if (!res.ok || !res.text || !res.text.includes("<item>")) return [];
 
   const site: "UK" | "DE" = geo === "DE" ? "DE" : "UK";
-  const out: RawFreeTerm[] = [];
+  const customBlocklist = await readTrendsCustomBlocklist();
+  const rawCandidates: Array<
+    RawFreeTerm & { newsTitles: string[]; newsSnippets: string[] }
+  > = [];
   const itemRegex = /<item>([\s\S]*?)<\/item>/gi;
   let match: RegExpExecArray | null;
   while ((match = itemRegex.exec(res.text)) !== null) {
@@ -109,20 +114,31 @@ async function fetchGoogleTrendsRssLive(
     const titleM = block.match(/<title>([\s\S]*?)<\/title>/i);
     const trafficM = block.match(/<ht:approx_traffic>([\s\S]*?)<\/ht:approx_traffic>/i);
     const newsM = block.match(/<ht:news_item_title>([\s\S]*?)<\/ht:news_item_title>/i);
+    const snippetM = block.match(/<ht:news_item_snippet>([\s\S]*?)<\/ht:news_item_snippet>/i);
     const term = titleM ? decodeXml(titleM[1]) : "";
     if (!term || isNonCommercialNoise(term)) continue;
     const traffic = trafficM ? decodeXml(trafficM[1]) : "500+";
-    out.push({
+    const newsTitle = newsM ? decodeXml(newsM[1]) : "";
+    const newsSnippet = snippetM ? decodeXml(snippetM[1]) : "";
+    rawCandidates.push({
       site,
       term,
       traffic: `${traffic} 实测搜`,
       trafficNum: parseTrafficNumber(traffic),
       source: "google_rss",
-      newsTitle: newsM ? decodeXml(newsM[1]) : "",
+      newsTitle,
+      newsTitles: newsTitle ? [newsTitle] : [],
+      newsSnippets: newsSnippet ? [newsSnippet] : [],
     });
-    if (out.length >= 12) break;
   }
-  return out;
+  const filtered = filterGoogleTrendCandidates(rawCandidates, geo, {
+    customBlocklist,
+  });
+  return filtered.kept.slice(0, 12).map(({ newsTitles: _nt, newsSnippets: _ns, ...item }) => {
+    void _nt;
+    void _ns;
+    return item;
+  });
 }
 
 const AMAZON_CATEGORY_ANCHORS: Array<{

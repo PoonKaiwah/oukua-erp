@@ -2,6 +2,11 @@ import { NextRequest, NextResponse } from "next/server";
 import { fetchTextWithOptionalProxy } from "@/lib/proxy-fetch";
 import { translateBatchServer } from "@/lib/translate-server";
 import { invokeConfiguredAiJson } from "@/lib/ai-forecast";
+import {
+  filterGoogleTrendCandidates,
+  type FilteredOutEntry,
+} from "@/lib/trends-noise-filter";
+import { readTrendsCustomBlocklist } from "@/lib/trends-blocklist-server";
 
 export const dynamic = "force-dynamic";
 
@@ -13,6 +18,7 @@ interface DailyTrendRssItem {
   approxTraffic: string;
   pubDate: string;
   newsTitle: string;
+  newsSnippet?: string;
   isPhysicalProduct?: boolean;
   productAngle?: string;
 }
@@ -55,6 +61,7 @@ async function fetchRssForGeo(geo: "GB" | "DE"): Promise<DailyTrendRssItem[]> {
     const approxTraffic = extractTag(block, "ht:approx_traffic") || "飙升中";
     const pubDate = extractTag(block, "pubDate");
     const newsTitle = extractTag(block, "ht:news_item_title");
+    const newsSnippet = extractTag(block, "ht:news_item_snippet");
     items.push({
       id: `rss-${site}-${idx}-${term}`,
       site,
@@ -63,6 +70,7 @@ async function fetchRssForGeo(geo: "GB" | "DE"): Promise<DailyTrendRssItem[]> {
       approxTraffic,
       pubDate,
       newsTitle,
+      newsSnippet,
     });
   });
 
@@ -80,8 +88,29 @@ async function handleDailyTrends(params: {
       ? ["DE"]
       : ["GB", "DE"];
 
-  const perGeo = await Promise.all(geos.map((g) => fetchRssForGeo(g)));
-  let items = perGeo.flat();
+  const [perGeo, customBlocklist] = await Promise.all([
+    Promise.all(geos.map((g) => fetchRssForGeo(g))),
+    readTrendsCustomBlocklist(),
+  ]);
+  const rawItems = perGeo.flat();
+
+  const l1Result = filterGoogleTrendCandidates(
+    rawItems.map((it) => ({
+      ...it,
+      newsTitles: it.newsTitle ? [it.newsTitle] : [],
+      newsSnippets: it.newsSnippet ? [it.newsSnippet] : [],
+    })),
+    params.market === "DE" ? "DE" : "GB",
+    { customBlocklist }
+  );
+  let items: DailyTrendRssItem[] = l1Result.kept.map(
+    ({ newsTitles: _nt, newsSnippets: _ns, ...rest }) => {
+      void _nt;
+      void _ns;
+      return rest;
+    }
+  );
+  const filteredOut: FilteredOutEntry[] = l1Result.filteredOut;
 
   // Translate all RSS terms via shared cache/translator
   if (items.length > 0) {
@@ -159,6 +188,8 @@ ${listed}
     ok: true,
     market: params.market,
     count: items.length,
+    filteredCount: filteredOut.length,
+    filteredOut,
     aiFiltered,
     aiNotice,
     updatedAt: new Date().toISOString(),

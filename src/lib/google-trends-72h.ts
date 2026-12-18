@@ -7,6 +7,8 @@
  * 4. 重复词条去重与相似关键词聚类合并（大小写/复数/重音归一化 + 关联新闻URL/标题实体重合）
  */
 
+import type { FilteredOutEntry, TrendEntityType } from "./trends-noise-filter";
+
 export type TrendHeatTier = "L1" | "L2" | "L3" | "L4";
 
 export type TrendSiteCode = "UK" | "DE";
@@ -19,6 +21,7 @@ export interface TrafficSnapshotPoint {
 export interface TrendNewsItem {
   title: string;
   zhTitle?: string;
+  snippet?: string;
   url?: string;
   source?: string;
 }
@@ -36,6 +39,9 @@ export interface RawTrendObservation {
   lastSeenAtMs: number;
   trafficHistory: TrafficSnapshotPoint[];
   newsItems: TrendNewsItem[];
+  entityType?: TrendEntityType;
+  productable?: boolean;
+  productAngle?: string;
 }
 
 export interface MergedSubTerm {
@@ -81,6 +87,8 @@ export interface ClusteredTrendTopic {
   mergedCount: number;
   newsItems: TrendNewsItem[];
   scoreWeight: number; // deterministic ranking weight (policy boosted)
+  entityType?: TrendEntityType;
+  productAngle?: string;
 }
 
 export interface GoogleTrends72hResponse {
@@ -106,6 +114,16 @@ export interface GoogleTrends72hResponse {
     l3Count: number;
     l4Count: number;
   };
+  filterSummary?: {
+    totalFiltered: number;
+    l1Count: number;
+    l2Count: number;
+    l3Count: number;
+    customCount: number;
+    aiQualified: boolean;
+  };
+  filteredOut: FilteredOutEntry[];
+  customBlocklist: string[];
   topics: ClusteredTrendTopic[];
   error?: string;
 }
@@ -723,6 +741,9 @@ export function clusterTrendEntries(
     const tierRank =
       calc.tier === "L1" ? 1 : calc.tier === "L2" ? 2 : calc.tier === "L3" ? 3 : 4;
 
+    const entityType = sorted.find((s) => s.entityType)?.entityType;
+    const productAngle = sorted.find((s) => s.productAngle)?.productAngle;
+
     return {
       id: `topic-${primary.site}-${normalizeTrendStem(primary.term).replace(/\s+/g, "-") || primary.id}`,
       primaryTerm: primary.term,
@@ -752,6 +773,8 @@ export function clusterTrendEntries(
       mergedCount: mergedTerms.length,
       newsItems: mergedNews.slice(0, 4),
       scoreWeight: calc.scoreWeight,
+      entityType,
+      productAngle,
     };
   });
 

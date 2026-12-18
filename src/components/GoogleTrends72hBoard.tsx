@@ -14,6 +14,10 @@ import {
   HelpCircle,
   Clock,
   Layers,
+  Ban,
+  ShieldCheck,
+  X,
+  Plus,
 } from "lucide-react";
 import {
   HEAT_TIER_META,
@@ -21,6 +25,7 @@ import {
   type GoogleTrends72hResponse,
   type TrendHeatTier,
 } from "@/lib/google-trends-72h";
+import type { TrendFilterLayer } from "@/lib/trends-noise-filter";
 import type { AssociateSignalInput } from "@/lib/product-associator";
 import type { SignalMarksMap, SignalMarkStatus } from "@/lib/signal-marks";
 import { SignalMarkActions } from "./SignalMarkActions";
@@ -57,6 +62,59 @@ function formatCountdown(ms: number): string {
   return `${h} 小时 ${m} 分后自动更新`;
 }
 
+function formatLayerBadge(layer: TrendFilterLayer): {
+  label: string;
+  className: string;
+} {
+  switch (layer) {
+    case "CUSTOM_BLOCKLIST":
+      return {
+        label: "自定义屏蔽",
+        className: "border-[#111827]/20 bg-[#111827] text-white",
+      };
+    case "L1_CONTEXT":
+      return {
+        label: "L1 新闻语境",
+        className: "border-amber-200 bg-amber-50 text-amber-800",
+      };
+    case "L2_AMAZON":
+      return {
+        label: "L2 亚马逊反查",
+        className: "border-blue-200 bg-blue-50 text-blue-700",
+      };
+    case "L3_AI":
+      return {
+        label: "L3 AI 定性",
+        className: "border-purple-200 bg-purple-50 text-purple-700",
+      };
+    default:
+      return {
+        label: "L1 硬规则",
+        className: "border-[#E5E7EB] bg-[#F3F4F6] text-[#4B5563]",
+      };
+  }
+}
+
+function recomputeCounts(
+  topics: ClusteredTrendTopic[],
+  prevCounts: GoogleTrends72hResponse["counts"],
+  filteredCount: number
+): GoogleTrends72hResponse["counts"] {
+  return {
+    ...prevCounts,
+    totalTopics: topics.length,
+    filteredNonProductCount: filteredCount,
+    policyCount: topics.filter((t) => t.isPolicyNews).length,
+    resonanceCount: topics.filter((t) => t.isUkDeResonance).length,
+    ukCount: topics.filter((t) => t.sites.includes("UK")).length,
+    deCount: topics.filter((t) => t.sites.includes("DE")).length,
+    l1Count: topics.filter((t) => t.tier === "L1").length,
+    l2Count: topics.filter((t) => t.tier === "L2").length,
+    l3Count: topics.filter((t) => t.tier === "L3").length,
+    l4Count: topics.filter((t) => t.tier === "L4").length,
+  };
+}
+
 export function GoogleTrends72hBoard({
   initialFeed,
   activeSignalId,
@@ -72,9 +130,24 @@ export function GoogleTrends72hBoard({
   const [focusFilter, setFocusFilter] = useState<FocusFilter>("ALL");
   const [query, setQuery] = useState("");
   const [showTierRules, setShowTierRules] = useState(false);
+  const [showFilteredAudit, setShowFilteredAudit] = useState(false);
+  const [blockingTopicId, setBlockingTopicId] = useState<string | null>(null);
+  const [newBlockInput, setNewBlockInput] = useState("");
+  const [savingBlocklist, setSavingBlocklist] = useState(false);
   const [expandedClusters, setExpandedClusters] = useState<Record<string, boolean>>({});
   const [showAllLowTier, setShowAllLowTier] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+
+  const reloadCachedFeed = async () => {
+    try {
+      const res = await fetch("/api/trends/google-72h", { cache: "no-store" });
+      if (!res.ok) return;
+      const json = (await res.json()) as GoogleTrends72hResponse;
+      setFeed(json);
+    } catch {
+      // Ignore silent reload error
+    }
+  };
 
   const handleManualRefresh = async () => {
     if (refreshing) return;
@@ -90,13 +163,128 @@ export function GoogleTrends72hBoard({
         return;
       }
       setFeed(json);
+      if (json.filterSummary?.aiQualified) {
+        window.dispatchEvent(new Event("erp-ai-usage-updated"));
+      }
       setNotice(
-        `已完成实时抓取与智能去重合并：共 ${json.counts.rawMergedCount} 条 72h 热搜词聚合成 ${json.counts.totalTopics} 个主题（含 ${json.counts.policyCount} 条新闻政策）。`
+        `已完成实时抓取与三层降噪过滤：已拦截 ${json.counts.filteredNonProductCount} 条人名/赛事/泛地名噪点，保留 ${json.counts.totalTopics} 个可衍生主题（含 ${json.counts.policyCount} 条新闻政策）。`
       );
     } catch {
       setNotice("网络异常，暂时无法连接 Google Trends RSS。");
     } finally {
       setRefreshing(false);
+    }
+  };
+
+  const handleBlockTopic = async (topic: ClusteredTrendTopic) => {
+    const term = topic.primaryTerm.trim();
+    if (!term || blockingTopicId) return;
+    setBlockingTopicId(topic.id);
+    setNotice(null);
+    try {
+      const res = await fetch("/api/trends/blocklist", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ term }),
+      });
+      const json = (await res.json()) as {
+        ok?: boolean;
+        blocklist?: string[];
+        error?: string;
+      };
+      if (!res.ok || !json.ok) {
+        setNotice(json.error || "添加屏蔽词失败，请重试。");
+        return;
+      }
+      const nextBlocklist = Array.isArray(json.blocklist)
+        ? json.blocklist
+        : [...(feed.customBlocklist || []), term];
+
+      setFeed((prev) => {
+        const nextTopics = prev.topics.filter(
+          (t) =>
+            t.id !== topic.id &&
+            t.primaryTerm.toLowerCase() !== term.toLowerCase()
+        );
+        const nextFilteredOut = [
+          {
+            term,
+            site: topic.sites[0],
+            reason: `命中自定义屏蔽词「${term}」`,
+            layer: "CUSTOM_BLOCKLIST" as const,
+          },
+          ...(prev.filteredOut || []).filter(
+            (f) => f.term.toLowerCase() !== term.toLowerCase()
+          ),
+        ];
+        return {
+          ...prev,
+          topics: nextTopics,
+          filteredOut: nextFilteredOut,
+          customBlocklist: nextBlocklist,
+          counts: recomputeCounts(
+            nextTopics,
+            prev.counts,
+            nextFilteredOut.length
+          ),
+          filterSummary: {
+            totalFiltered: nextFilteredOut.length,
+            l1Count: nextFilteredOut.filter(
+              (f) => f.layer === "L1_RULE" || f.layer === "L1_CONTEXT"
+            ).length,
+            l2Count: nextFilteredOut.filter((f) => f.layer === "L2_AMAZON").length,
+            l3Count: nextFilteredOut.filter((f) => f.layer === "L3_AI").length,
+            customCount: nextFilteredOut.filter(
+              (f) => f.layer === "CUSTOM_BLOCKLIST"
+            ).length,
+            aiQualified: Boolean(prev.filterSummary?.aiQualified),
+          },
+        };
+      });
+      setNotice(
+        `已永久屏蔽「${term}」，后续 12 小时自动抓取与本地缓存将持续拦截此类词（可在上方降噪明细中随时解除）。`
+      );
+    } catch {
+      setNotice("网络异常，屏蔽词未能保存。");
+    } finally {
+      setBlockingTopicId(null);
+    }
+  };
+
+  const handleAddManualBlockTerm = async () => {
+    const clean = newBlockInput.trim();
+    if (clean.length < 2 || savingBlocklist) return;
+    setSavingBlocklist(true);
+    try {
+      const res = await fetch("/api/trends/blocklist", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ term: clean }),
+      });
+      if (res.ok) {
+        setNewBlockInput("");
+        await reloadCachedFeed();
+        setNotice(`已添加自定义屏蔽词「${clean}」并即时生效。`);
+      }
+    } finally {
+      setSavingBlocklist(false);
+    }
+  };
+
+  const handleRemoveBlockTerm = async (term: string) => {
+    if (savingBlocklist) return;
+    setSavingBlocklist(true);
+    try {
+      const res = await fetch(
+        `/api/trends/blocklist?term=${encodeURIComponent(term)}`,
+        { method: "DELETE" }
+      );
+      if (res.ok) {
+        await reloadCachedFeed();
+        setNotice(`已移出自定义屏蔽词「${term}」。`);
+      }
+    } finally {
+      setSavingBlocklist(false);
     }
   };
 
@@ -240,8 +428,7 @@ export function GoogleTrends72hBoard({
             <span className="text-[#D1D5DB]">|</span>
             <span className="inline-flex items-center gap-1">
               <Layers className="h-3.5 w-3.5 text-[#9CA3AF]" />
-              已过滤 {feed.counts.filteredNonProductCount || 0} 条纯文体/社会纯新闻并聚类：
-              {feed.counts.rawMergedCount} 条 →{" "}
+              聚类结果：{feed.counts.rawMergedCount} 条有效词 →{" "}
               <strong className="font-medium text-[#111827]">
                 {feed.counts.totalTopics} 个可衍生主题
               </strong>
@@ -309,6 +496,166 @@ export function GoogleTrends72hBoard({
           </p>
         </div>
       )}
+
+      {/* Collapsible Noise Filter Traceability Bar */}
+      <div className="rounded-xl border border-[#E5E7EB] bg-[#F9FAFB]/80">
+        <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2">
+          <button
+            type="button"
+            onClick={() => setShowFilteredAudit((v) => !v)}
+            className="inline-flex flex-wrap items-center gap-2 text-left text-xs text-[#374151] hover:text-[#111827] transition cursor-pointer"
+          >
+            <ShieldCheck className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
+            <span className="font-medium tabular-nums">
+              已智能过滤{" "}
+              <strong className="text-[#111827]">
+                {feed.filteredOut?.length ?? feed.counts.filteredNonProductCount ?? 0}
+              </strong>{" "}
+              条人名/赛事/泛地名噪点
+            </span>
+            {feed.filterSummary && feed.filterSummary.totalFiltered > 0 && (
+              <span className="text-[11px] text-[#6B7280] tabular-nums">
+                （L1 规则/语境 {feed.filterSummary.l1Count} · L2 亚马逊反查{" "}
+                {feed.filterSummary.l2Count}
+                {feed.filterSummary.l3Count > 0
+                  ? ` · L3 AI 定性 ${feed.filterSummary.l3Count}`
+                  : ""}
+                {feed.filterSummary.customCount > 0
+                  ? ` · 自定义屏蔽 ${feed.filterSummary.customCount}`
+                  : ""}
+                ）
+              </span>
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setShowFilteredAudit((v) => !v)}
+            className="inline-flex items-center gap-1 rounded-lg border border-[#E5E7EB] bg-white px-2.5 py-1 text-[11px] font-medium text-[#4B5563] hover:bg-[#F3F4F6] hover:text-[#111827] transition cursor-pointer"
+          >
+            <span>
+              {showFilteredAudit
+                ? "收起降噪明细"
+                : `查看被拦截词与屏蔽词 (${feed.customBlocklist?.length || 0})`}
+            </span>
+            {showFilteredAudit ? (
+              <ChevronUp className="h-3 w-3" />
+            ) : (
+              <ChevronDown className="h-3 w-3" />
+            )}
+          </button>
+        </div>
+
+        {showFilteredAudit && (
+          <div className="border-t border-[#E5E7EB] bg-white px-3.5 py-3 space-y-3 rounded-b-xl">
+            {/* Custom Blocklist Management */}
+            <div className="space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-[11.5px] font-semibold text-[#111827]">
+                  自定义永久屏蔽词（{feed.customBlocklist?.length || 0}）
+                </span>
+                <div className="flex items-center gap-1.5">
+                  <input
+                    type="text"
+                    value={newBlockInput}
+                    onChange={(e) => setNewBlockInput(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        void handleAddManualBlockTerm();
+                      }
+                    }}
+                    placeholder="添加屏蔽词（如人名/球队/泛词）"
+                    className="w-52 rounded-lg border border-[#E5E7EB] bg-[#F9FAFB] px-2.5 py-1 text-[11.5px] text-[#111827] placeholder:text-[#9CA3AF] focus:border-[#111827] focus:bg-white focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    disabled={savingBlocklist || newBlockInput.trim().length < 2}
+                    onClick={() => void handleAddManualBlockTerm()}
+                    className="inline-flex items-center gap-1 rounded-lg bg-[#111827] px-2.5 py-1 text-[11px] font-medium text-white hover:bg-[#374151] disabled:opacity-50 cursor-pointer"
+                  >
+                    <Plus className="h-3 w-3" />
+                    <span>添加</span>
+                  </button>
+                </div>
+              </div>
+
+              {feed.customBlocklist && feed.customBlocklist.length > 0 ? (
+                <div className="flex flex-wrap gap-1.5">
+                  {feed.customBlocklist.map((word) => (
+                    <span
+                      key={word}
+                      className="inline-flex items-center gap-1 rounded-full border border-[#E5E7EB] bg-[#F9FAFB] px-2.5 py-0.5 text-[11px] text-[#374151]"
+                    >
+                      <span>{word}</span>
+                      <button
+                        type="button"
+                        disabled={savingBlocklist}
+                        onClick={() => void handleRemoveBlockTerm(word)}
+                        title={`解除屏蔽「${word}」`}
+                        className="rounded-full p-0.5 text-[#9CA3AF] hover:bg-[#E5E7EB] hover:text-[#111827] cursor-pointer"
+                      >
+                        <X className="h-2.5 w-2.5" />
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              ) : (
+                <p className="text-[11px] text-[#9CA3AF]">
+                  暂无自定义屏蔽词。点击任意卡片右上角「屏蔽此类词」即可永久拦截，避免误杀也可随时在此解除。
+                </p>
+              )}
+            </div>
+
+            {/* Traceable Filtered-Out Entries */}
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between text-[11.5px]">
+                <span className="font-semibold text-[#111827]">
+                  最近拦截记录（共 {feed.filteredOut?.length || 0} 条 · 用于防误杀溯源）
+                </span>
+                <span className="text-[11px] text-[#6B7280]">
+                  L1 规则/语境硬拦截 → L2 亚马逊联想反查 → L3 单次 AI 批量定性
+                </span>
+              </div>
+
+              {feed.filteredOut && feed.filteredOut.length > 0 ? (
+                <div className="max-h-52 overflow-y-auto divide-y divide-[#F3F4F6] rounded-lg border border-[#E5E7EB]">
+                  {feed.filteredOut.map((item, idx) => {
+                    const badge = formatLayerBadge(item.layer);
+                    return (
+                      <div
+                        key={`${item.site || "ALL"}-${item.term}-${idx}`}
+                        className="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 text-[11.5px]"
+                      >
+                        <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                          <span className="text-[11px] text-[#6B7280] shrink-0">
+                            {item.site === "DE" ? "🇩🇪 DE" : "🇬🇧 UK"}
+                          </span>
+                          <span className="font-mono font-medium text-[#111827] truncate max-w-[200px]">
+                            {item.term}
+                          </span>
+                          <span
+                            className={`inline-flex items-center rounded-md border px-1.5 py-0.5 text-[10px] font-medium shrink-0 ${badge.className}`}
+                          >
+                            {badge.label}
+                          </span>
+                        </div>
+                        <span className="text-[11px] text-[#6B7280] truncate max-w-[420px]">
+                          {item.reason}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : (
+                <p className="text-[11px] text-[#9CA3AF]">
+                  当前快照暂无被拦截记录，点击「立即刷新 72h 热搜」即可执行最新三层降噪扫描。
+                </p>
+              )}
+            </div>
+          </div>
+        )}
+      </div>
 
       {notice && (
         <div className="rounded-xl border border-[#E5E7EB] bg-[#F9FAFB] px-3.5 py-2.5 text-xs text-[#374151]">
@@ -494,7 +841,7 @@ export function GoogleTrends72hBoard({
                       )}
                     </div>
 
-                    {/* Volume & Explicit Time-Horizon Growth */}
+                    {/* Volume & Explicit Time-Horizon Growth + One-Click Block */}
                     <div className="flex flex-wrap items-center gap-1.5 tabular-nums">
                       <span className="rounded-lg border border-[#E5E7EB] bg-white px-2 py-0.5 text-[11px] font-semibold text-[#111827]">
                         {topic.combinedTrafficLabel}
@@ -502,6 +849,18 @@ export function GoogleTrends72hBoard({
                       <span className="rounded-lg border border-emerald-200/80 bg-emerald-50/90 px-2 py-0.5 text-[11px] font-semibold text-emerald-800">
                         {topic.growthBadge}
                       </span>
+                      <button
+                        type="button"
+                        disabled={blockingTopicId === topic.id}
+                        onClick={() => void handleBlockTopic(topic)}
+                        title={`永久屏蔽「${topic.primaryTerm}」此类非选品词`}
+                        className="inline-flex items-center gap-1 rounded-lg border border-[#E5E7EB] bg-white px-2 py-0.5 text-[11px] font-medium text-[#6B7280] hover:border-red-200 hover:bg-red-50 hover:text-red-700 transition disabled:opacity-50 cursor-pointer"
+                      >
+                        <Ban className="h-3 w-3" />
+                        <span>
+                          {blockingTopicId === topic.id ? "屏蔽中..." : "屏蔽此类词"}
+                        </span>
+                      </button>
                     </div>
                   </div>
 
@@ -570,11 +929,18 @@ export function GoogleTrends72hBoard({
                     )}
                   </div>
 
-                  {/* Policy Impact Note + Linked News Headline */}
+                  {/* Policy Impact Note + AI 1688 Product Angle + Linked News Headline */}
                   {topic.isPolicyNews && (
                     <div className="rounded-xl border border-indigo-200/80 bg-indigo-50/50 px-3 py-2 text-[11.5px] text-indigo-900 leading-relaxed">
                       <strong>政策消费关联：</strong>
                       {topic.policyReason}
+                    </div>
+                  )}
+
+                  {topic.productAngle && (
+                    <div className="rounded-xl border border-emerald-200/80 bg-emerald-50/50 px-3 py-1.5 text-[11.5px] text-emerald-900 leading-relaxed">
+                      <strong>1688 实体切入：</strong>
+                      {topic.productAngle}
                     </div>
                   )}
 

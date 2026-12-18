@@ -2,6 +2,21 @@
 
 All notable changes to **欧跨 ERP（Amazon UK & DE 跨境自研系统）** are documented in this file.
 
+## [2026-12-18] Google 72h 热搜三层降噪过滤升级
+
+### 确定性热搜降噪过滤器（L1 + L2）
+- **新增 `src/lib/trends-noise-filter.ts`**：导出 `filterGoogleTrendCandidates` 与 `isCommercialAmazonSuggestions`，零付费 API 依赖。
+  - **L1 硬规则与 RSS 新闻语境狙击**：精准拦截泛国家/城市/政经/媒体词（`UK`、`英国`、`Germany`、`德国`、`Berlin`、`London`、`BBC`、`Wetter` 等）、体育赛事/球队对战与影视剧集/宕机/彩票词、超短/纯数字日期词，并同步解析 Google Trends RSS 的 `<ht:news_item_title>` 与 `<ht:news_item_snippet>` 狙击人名/明星/政要/球员特征（`PERSON`），同时保护含明确实体商品词根的真实选品词。
+  - **L2 免费亚马逊英德联想商业意图反查**：对 L1 存活词并发查询免费 `completion.amazon.co.uk` / `completion.amazon.de` 下拉联想，若 `≥ 60%` 联想词仅为书籍/唱片/海报/国旗/球衣/明星周边则自动拦截。
+
+### 后端三层过滤管线与自定义屏蔽词持久化
+- **升级 `src/lib/google-trends-72h-server.ts` & `src/lib/google-trends-72h.ts`**：补齐 `<ht:news_item_snippet>` 提取、升级存储键至 `GOOGLE_TRENDS_72H_STORE_V2`、记录可溯源拦截日志 `filteredOut`；刷新时若已配置 Gemini，在单次批量调用中顺带输出 `zhTerm`、`entityType`（`PERSON | GEO_POLITICS | SPORTS_MEDIA | PHYSICAL_PRODUCT | EVENT_NEED`）、`productable` 与 `productAngle`，仅放行 `productable === true` 的实体商品/事件需求词；未配置或受限流时自动优雅降级至 L1+L2 + 免费翻译。
+- **同步覆写全站 RSS 入口**：`src/app/api/keywords/daily-trends/route.ts` 与 `src/lib/trending-server.ts` 同步接入 L1 过滤器与自定义屏蔽词。
+- **新增 `src/lib/trends-blocklist-server.ts` & `/api/trends/blocklist`**：支持在 `AppSetting`（`TRENDS_CUSTOM_BLOCKLIST`）永久读写自定义屏蔽词，并同步暴露于 `/api/settings`。
+
+### 前端降噪溯源与一键屏蔽
+- **升级 `src/components/GoogleTrends72hBoard.tsx`**：顶部新增极简可折叠状态条「已智能过滤 X 条人名/赛事/泛地名噪点」，展开可查看每条被拦截词、所属层级与原因，并支持新增/解除自定义屏蔽词防误杀；每张热搜卡片右上角新增一键「屏蔽此类词」按钮，点击立即持久化并从当前列表移除，同时展示 AI 提炼的「1688 实体切入」提示。
+
 ## [2026-12-18] 执行包 B：选品工作台与列表页投研级决策 UI 全面升级
 
 ### 首页联动双轨自动预设

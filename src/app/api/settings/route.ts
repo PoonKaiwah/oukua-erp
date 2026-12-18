@@ -21,6 +21,10 @@ import {
   PROXY_SETTING_KEY,
   resolveEffectiveProxyUrl,
 } from "@/lib/proxy-fetch";
+import {
+  readTrendsCustomBlocklist,
+  saveTrendsCustomBlocklist,
+} from "@/lib/trends-blocklist-server";
 
 export const dynamic = "force-dynamic";
 
@@ -68,15 +72,17 @@ async function readSettingsSnapshot() {
     ? "env"
     : "none";
 
-  const [ai, aiGuard, proxy, localScrapers] = await Promise.all([
+  const [ai, aiGuard, proxy, localScrapers, trendsCustomBlocklist] = await Promise.all([
     getAiConfigSummary(),
     getAiGuardStatus(),
     resolveEffectiveProxyUrl(),
     getLocalScrapersConfig(),
+    readTrendsCustomBlocklist(),
   ]);
 
   return {
     localScrapers,
+    trendsCustomBlocklist,
     spApi: {
       configured: hasSpApiConfig,
       source: spSource,
@@ -127,6 +133,7 @@ export async function PUT(request: NextRequest) {
       localGoogleUrl?: string;
       localTiktokEnabled?: boolean;
       localTiktokUrl?: string;
+      trendsCustomBlocklist?: string[] | string;
     };
 
     const upserts: Array<{ key: string; value: string }> = [];
@@ -174,6 +181,9 @@ export async function PUT(request: NextRequest) {
 
     if (typeof body.costSafeLock === "boolean") {
       await setAiCostSafeLock(body.costSafeLock);
+    }
+    if (body.trendsCustomBlocklist !== undefined) {
+      await saveTrendsCustomBlocklist(body.trendsCustomBlocklist);
     }
 
     if (body.clearProxy) {
