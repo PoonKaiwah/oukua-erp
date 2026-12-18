@@ -20,6 +20,7 @@ import {
   STATUS_LABELS,
   TREND_LABELS,
   type EvaluationGrade,
+  type QuantVerdict,
   type ResearchStatus,
   type TargetSite,
 } from "@/lib/evaluation";
@@ -33,6 +34,33 @@ import {
 import { CustomSelect } from "./CustomSelect";
 import { TrendingIdeasRadar } from "./TrendingIdeasRadar";
 import { MarketDataAnalyzer } from "./MarketDataAnalyzer";
+import { PortfolioCashflowModal } from "./PortfolioCashflowModal";
+import { CalibrationManagerModal } from "./CalibrationManagerModal";
+
+function verdictBadgeMeta(v: QuantVerdict) {
+  switch (v) {
+    case "GO":
+      return {
+        label: "🟢 通行",
+        className: "border-emerald-200 bg-emerald-50 text-emerald-700",
+      };
+    case "CONDITIONAL":
+      return {
+        label: "🟡 条件",
+        className: "border-amber-200 bg-amber-50 text-amber-800",
+      };
+    case "REJECT":
+      return {
+        label: "🔴 拦截",
+        className: "border-red-200 bg-red-50 text-red-700",
+      };
+    default:
+      return {
+        label: "⚪ 待补",
+        className: "border-slate-200 bg-slate-50 text-slate-600",
+      };
+  }
+}
 
 interface Props {
   initialItems: SerializedResearch[];
@@ -50,6 +78,8 @@ export function ResearchListClient({ initialItems }: Props) {
   const [seeding, setSeeding] = useState(false);
   const [clearingDemo, setClearingDemo] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [portfolioModalOpen, setPortfolioModalOpen] = useState(false);
+  const [calibrationModalOpen, setCalibrationModalOpen] = useState(false);
   const [toast, setToast] = useState<{
     type: "success" | "info" | "error";
     text: string;
@@ -212,21 +242,27 @@ export function ResearchListClient({ initialItems }: Props) {
 
   const filteredItems = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return items.filter((item) => {
-      if (statusFilter !== "ALL" && item.status !== statusFilter) return false;
-      if (gradeFilter !== "ALL" && item.evaluation.grade !== gradeFilter)
-        return false;
-      if (siteFilter !== "ALL" && item.targetSite !== siteFilter) return false;
-      if (
-        q &&
-        !item.name.toLowerCase().includes(q) &&
-        !item.ukKeyword.toLowerCase().includes(q) &&
-        !item.deKeyword.toLowerCase().includes(q)
-      ) {
-        return false;
-      }
-      return true;
-    });
+    return items
+      .filter((item) => {
+        if (statusFilter !== "ALL" && item.status !== statusFilter) return false;
+        if (gradeFilter !== "ALL" && item.evaluation.grade !== gradeFilter)
+          return false;
+        if (siteFilter !== "ALL" && item.targetSite !== siteFilter) return false;
+        if (
+          q &&
+          !item.name.toLowerCase().includes(q) &&
+          !item.ukKeyword.toLowerCase().includes(q) &&
+          !item.deKeyword.toLowerCase().includes(q)
+        ) {
+          return false;
+        }
+        return true;
+      })
+      .sort(
+        (a, b) =>
+          (b.evaluation.sortPriorityKey ?? 0) -
+          (a.evaluation.sortPriorityKey ?? 0)
+      );
   }, [items, statusFilter, gradeFilter, siteFilter, searchQuery]);
 
   const existingNames = useMemo(
@@ -276,6 +312,21 @@ export function ResearchListClient({ initialItems }: Props) {
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
+          <button
+            type="button"
+            onClick={() => setPortfolioModalOpen(true)}
+            disabled={items.length === 0}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-[#E5E7EB] bg-white px-3.5 py-2 text-xs sm:text-sm font-medium text-[#111827] hover:bg-[#F3F4F6] transition disabled:opacity-50 cursor-pointer"
+          >
+            <span>💰 资金池组合校验</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setCalibrationModalOpen(true)}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-[#E5E7EB] bg-white px-3.5 py-2 text-xs sm:text-sm font-medium text-[#111827] hover:bg-[#F3F4F6] transition cursor-pointer"
+          >
+            <span>🎯 实盘参数校准</span>
+          </button>
           <Link
             href="/research/new"
             className="inline-flex items-center gap-1.5 rounded-xl bg-[#111827] px-4 py-2 text-sm font-medium text-white hover:bg-[#374151] transition"
@@ -580,11 +631,11 @@ export function ResearchListClient({ initialItems }: Props) {
             <table className="w-full text-left border-collapse">
               <thead>
                 <tr className="border-b border-[#E5E7EB] bg-[#F9FAFB] text-xs font-medium text-[#6B7280]">
-                  <th className="py-3.5 pl-6 pr-4">产品信息</th>
+                  <th className="py-3.5 pl-6 pr-4">产品信息 &amp; 轨道</th>
                   <th className="px-4 py-3.5">目标站点</th>
-                  <th className="px-4 py-3.5">综合评分与等级</th>
-                  <th className="px-4 py-3.5">英德独立毛利率对比 (UK / DE)</th>
-                  <th className="px-4 py-3.5">竞品样本 / 垄断度</th>
+                  <th className="px-4 py-3.5">UK / DE 独立通行证 &amp; 置信度</th>
+                  <th className="px-4 py-3.5">盈利概率 · 峰值资金 · 年化 ROIC</th>
+                  <th className="px-4 py-3.5">英德毛利率对比</th>
                   <th className="px-4 py-3.5">当前状态</th>
                   <th className="py-3.5 pl-4 pr-6 text-right">操作</th>
                 </tr>
@@ -594,7 +645,10 @@ export function ResearchListClient({ initialItems }: Props) {
                   const ev = item.evaluation;
                   const uk = ev.profit.uk;
                   const de = ev.profit.de;
-                  const isPending = ev.grade === "PENDING_COMPETITORS";
+                  const q = ev.quantDecision;
+                  const pq = q.primarySite === "DE" ? q.de : q.uk;
+                  const ukV = verdictBadgeMeta(q.uk.verdict);
+                  const deV = verdictBadgeMeta(q.de.verdict);
 
                   return (
                     <tr
@@ -609,24 +663,29 @@ export function ResearchListClient({ initialItems }: Props) {
                             className="h-12 w-12"
                           />
                           <div className="min-w-0">
-                            <div className="flex items-center gap-2">
+                            <div className="flex items-center gap-1.5">
+                              <span
+                                title={
+                                  q.strategyTrack === "AIR_FAST_TRACK"
+                                    ? "政策/事件空运快反轨道"
+                                    : "海运长线轨道"
+                                }
+                                className={`shrink-0 rounded border px-1.5 py-0.5 text-[10px] font-medium ${
+                                  q.strategyTrack === "AIR_FAST_TRACK"
+                                    ? "border-[#BFDBFE] bg-[#F0F7FF] text-[#0071E3]"
+                                    : "border-[#E5E7EB] bg-[#F9FAFB] text-[#4B5563]"
+                                }`}
+                              >
+                                {q.strategyTrack === "AIR_FAST_TRACK"
+                                  ? "✈️ 空运"
+                                  : "🚢 海运"}
+                              </span>
                               <Link
                                 href={`/research/${item.id}`}
                                 className="font-medium text-[#111827] group-hover:text-[#0071E3] transition line-clamp-1"
                               >
                                 {item.name}
                               </Link>
-                              {item.dataOrigin && item.dataOrigin !== "手动调研" && (
-                                <span
-                                  className={`shrink-0 rounded-full border px-1.5 py-0.5 text-[10px] font-medium ${
-                                    item.dataOrigin === "大盘导入"
-                                      ? "border-[#BFDBFE] bg-[#F0F7FF] text-[#0071E3]"
-                                      : "border-emerald-200 bg-emerald-50 text-emerald-700"
-                                  }`}
-                                >
-                                  {item.dataOrigin}
-                                </span>
-                              )}
                               {item.isDemo && (
                                 <span className="shrink-0 rounded bg-[#F3F4F6] px-1.5 py-0.5 text-[10px] font-medium text-[#6B7280]">
                                   演示
@@ -635,22 +694,15 @@ export function ResearchListClient({ initialItems }: Props) {
                             </div>
                             <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-[#6B7280]">
                               <span>趋势：{TREND_LABELS[item.trendStatus]}</span>
-                              {ev.seaFreight.hasOverdue && (
-                                <span
-                                  title="已错过海运最晚下单死线，赶不上海运需按空运重算或放弃"
-                                  className="rounded border border-red-200 bg-red-50 px-1.5 py-0.5 text-[10.5px] font-medium text-red-700"
-                                >
-                                  海运超死线
-                                </span>
-                              )}
-                              {!ev.seaFreight.hasOverdue && ev.seaFreight.hasUrgent && (
-                                <span
-                                  title="距 1688 最晚下单死线不足 7 天"
-                                  className="rounded border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-[10.5px] font-medium text-amber-800"
-                                >
-                                  海运紧急
-                                </span>
-                              )}
+                              {ev.seaFreight.hasOverdue &&
+                                q.strategyTrack !== "AIR_FAST_TRACK" && (
+                                  <span
+                                    title="已错过海运最晚下单死线，赶不上海运需按空运重算或放弃"
+                                    className="rounded border border-red-200 bg-red-50 px-1.5 py-0.5 text-[10.5px] font-medium text-red-700"
+                                  >
+                                    海运超死线
+                                  </span>
+                                )}
                               {item.product && (
                                 <Link
                                   href={`/products?open=${encodeURIComponent(
@@ -671,65 +723,69 @@ export function ResearchListClient({ initialItems }: Props) {
                         <SiteBadge site={item.targetSite as TargetSite} />
                       </td>
 
-                      <td className="px-4 py-4 whitespace-nowrap">
-                        <GradeBadge
-                          grade={ev.grade as EvaluationGrade}
-                          score={ev.totalScore}
-                        />
-                        {isPending ? (
-                          <div className="mt-1 text-[11px] text-[#6B7280] tabular-nums">
-                            初筛 {ev.totalScore}/35分
-                          </div>
-                        ) : (
-                          <div className="mt-1 space-y-0.5">
-                            <div className="flex flex-wrap items-center gap-1 text-[10px] tabular-nums">
-                              <span
-                                className={`rounded border px-1.5 py-0.5 font-medium ${
-                                  ev.ukEvaluation?.grade === "S"
-                                    ? "border-emerald-200 bg-emerald-50 text-emerald-700"
-                                    : ev.ukEvaluation?.grade === "A"
-                                    ? "border-[#BFDBFE] bg-[#F0F7FF] text-[#0071E3]"
-                                    : ev.ukEvaluation?.grade === "C"
-                                    ? "border-amber-200 bg-amber-50 text-amber-800"
-                                    : "border-[#E5E7EB] bg-[#F9FAFB] text-[#6B7280]"
-                                }`}
-                              >
-                                UK{" "}
-                                {ev.ukEvaluation?.grade === "PENDING_COMPETITORS"
-                                  ? "待采"
-                                  : ev.ukEvaluation?.isGradeCapped
-                                  ? "C·熔断"
-                                  : `${ev.ukEvaluation?.grade}级`}
-                              </span>
-                              <span
-                                className={`rounded border px-1.5 py-0.5 font-medium ${
-                                  ev.deEvaluation?.grade === "S"
-                                    ? "border-emerald-200 bg-emerald-50 text-emerald-700"
-                                    : ev.deEvaluation?.grade === "A"
-                                    ? "border-[#BFDBFE] bg-[#F0F7FF] text-[#0071E3]"
-                                    : ev.deEvaluation?.grade === "C"
-                                    ? "border-amber-200 bg-amber-50 text-amber-800"
-                                    : "border-[#E5E7EB] bg-[#F9FAFB] text-[#6B7280]"
-                                }`}
-                              >
-                                DE{" "}
-                                {ev.deEvaluation?.grade === "PENDING_COMPETITORS"
-                                  ? "待采"
-                                  : ev.deEvaluation?.isGradeCapped
-                                  ? "C·熔断"
-                                  : `${ev.deEvaluation?.grade}级`}
-                              </span>
-                            </div>
-                            {ev.isVetoed && (
-                              <div className="text-[11px] text-red-600 max-w-[190px] truncate">
-                                {ev.vetoReasons[0]}
-                              </div>
-                            )}
-                          </div>
-                        )}
+                      <td className="px-4 py-4 whitespace-nowrap tabular-nums">
+                        <div className="flex flex-wrap items-center gap-1 text-[10.5px]">
+                          <span
+                            className={`rounded border px-1.5 py-0.5 font-semibold ${ukV.className}`}
+                          >
+                            UK {ukV.label}
+                          </span>
+                          <span
+                            className={`rounded border px-1.5 py-0.5 font-semibold ${deV.className}`}
+                          >
+                            DE {deV.label}
+                          </span>
+                        </div>
+                        <div className="mt-1 flex items-center gap-1.5 text-[11px] text-[#6B7280]">
+                          <span>
+                            置信度{" "}
+                            <strong className="text-[#111827]">
+                              {pq.cleanResult.dataConfidencePct}%
+                            </strong>
+                          </span>
+                          <span>·</span>
+                          <span>有效 {pq.cleanResult.cleanSamples.length} 条</span>
+                        </div>
                       </td>
 
-                      {/* UK & DE Side-by-Side Independent Margin + Median-Price Stress Margin */}
+                      {/* Profit Probability, Peak Cash Trough & Annualized ROIC */}
+                      <td className="px-4 py-4 whitespace-nowrap tabular-nums">
+                        <div className="flex items-baseline gap-2">
+                          <span
+                            className={`text-sm font-bold ${
+                              pq.cashflow.annualizedRoicPct >= 100
+                                ? "text-emerald-700"
+                                : pq.cashflow.annualizedRoicPct < 30
+                                ? "text-red-600"
+                                : "text-[#111827]"
+                            }`}
+                          >
+                            ROIC {pq.cashflow.annualizedRoicPct.toFixed(0)}%
+                          </span>
+                          <span
+                            className={`rounded px-1.5 py-0.5 text-[10.5px] font-semibold ${
+                              pq.monteCarlo.profitProbabilityPct >= 80
+                                ? "bg-emerald-50 text-emerald-700"
+                                : pq.monteCarlo.profitProbabilityPct < 70
+                                ? "bg-red-50 text-red-700"
+                                : "bg-amber-50 text-amber-800"
+                            }`}
+                          >
+                            胜率 {pq.monteCarlo.profitProbabilityPct.toFixed(0)}%
+                          </span>
+                        </div>
+                        <div className="mt-1 text-[11px] text-[#6B7280]">
+                          峰值资金{" "}
+                          <strong className="text-[#111827]">
+                            ¥{pq.cashflow.peakCashTroughRmb.toLocaleString()}
+                          </strong>
+                          {pq.cashflow.cashBreakevenMonth !== null && (
+                            <span> · M{pq.cashflow.cashBreakevenMonth}回正</span>
+                          )}
+                        </div>
+                      </td>
+
+                      {/* UK & DE Side-by-Side Independent Margin */}
                       <td className="px-4 py-4 whitespace-nowrap tabular-nums">
                         <div className="flex flex-col gap-1 text-xs">
                           <div className="flex items-center gap-1.5">
@@ -748,18 +804,6 @@ export function ResearchListClient({ initialItems }: Props) {
                             <span className="text-[#6B7280]">
                               (¥{Math.round(uk.netProfitRmb)})
                             </span>
-                            {uk.marginAtMedianPct !== null && (
-                              <span
-                                title={`按竞品 P50 中位价 £${uk.medianPrice?.toFixed(2)} 销售时真实净利率`}
-                                className={`rounded px-1 py-0.5 text-[10px] font-medium ${
-                                  uk.marginAtMedianPct < 10
-                                    ? "bg-red-50 text-red-600"
-                                    : "bg-[#F3F4F6] text-[#4B5563]"
-                                }`}
-                              >
-                                中位 {uk.marginAtMedianPct.toFixed(0)}%
-                              </span>
-                            )}
                           </div>
                           <div className="flex items-center gap-1.5">
                             <span className="w-6 text-[11px] font-semibold text-[#6B7280]">
@@ -777,44 +821,8 @@ export function ResearchListClient({ initialItems }: Props) {
                             <span className="text-[#6B7280]">
                               (¥{Math.round(de.netProfitRmb)})
                             </span>
-                            {de.marginAtMedianPct !== null && (
-                              <span
-                                title={`按竞品 P50 中位价 €${de.medianPrice?.toFixed(2)} 销售时真实净利率`}
-                                className={`rounded px-1 py-0.5 text-[10px] font-medium ${
-                                  de.marginAtMedianPct < 10
-                                    ? "bg-red-50 text-red-600"
-                                    : "bg-[#F3F4F6] text-[#4B5563]"
-                                }`}
-                              >
-                                中位 {de.marginAtMedianPct.toFixed(0)}%
-                              </span>
-                            )}
                           </div>
                         </div>
-                      </td>
-
-                      <td className="px-4 py-4 whitespace-nowrap tabular-nums">
-                        {ev.onsite.sampleCount === 0 ? (
-                          <div className="text-xs text-[#6B7280]">
-                            0 条 · 待导入 CSV
-                          </div>
-                        ) : (
-                          <>
-                            <div className="font-medium text-[#111827]">
-                              {ev.onsite.sampleCount} 条竞品
-                            </div>
-                            <div
-                              className={`text-xs ${
-                                ev.onsite.monopolyWarning
-                                  ? "font-medium text-amber-700"
-                                  : "text-[#6B7280]"
-                              }`}
-                            >
-                              Top3 垄断 {ev.onsite.top3MonopolyPct.toFixed(1)}%
-                              {ev.onsite.monopolyWarning ? " · 偏高" : ""}
-                            </div>
-                          </>
-                        )}
                       </td>
 
                       <td className="px-4 py-4 whitespace-nowrap">
@@ -892,36 +900,39 @@ export function ResearchListClient({ initialItems }: Props) {
                     </div>
                   </div>
 
-                  <div className="mt-4 flex flex-wrap items-center gap-1.5">
-                    <GradeBadge
-                      grade={ev.grade as EvaluationGrade}
-                      score={ev.totalScore}
-                    />
-                    {!isPending && (
-                      <>
-                        <span className="rounded border border-[#E5E7EB] bg-[#F9FAFB] px-1.5 py-0.5 text-[10.5px] font-medium text-[#374151] tabular-nums">
-                          UK{" "}
-                          {ev.ukEvaluation?.grade === "PENDING_COMPETITORS"
-                            ? "待采"
-                            : ev.ukEvaluation?.isGradeCapped
-                            ? "C·熔断"
-                            : `${ev.ukEvaluation?.grade}级`}
+                  <div className="mt-4 flex flex-wrap items-center gap-1.5 tabular-nums">
+                    <span className="rounded border border-[#E5E7EB] bg-[#F9FAFB] px-1.5 py-0.5 text-[10.5px] font-medium text-[#374151]">
+                      {ev.quantDecision.strategyTrack === "AIR_FAST_TRACK"
+                        ? "✈️ 空运快反"
+                        : "🚢 海运长线"}
+                    </span>
+                    <span
+                      className={`rounded border px-1.5 py-0.5 text-[10.5px] font-semibold ${
+                        verdictBadgeMeta(ev.quantDecision.uk.verdict).className
+                      }`}
+                    >
+                      UK {verdictBadgeMeta(ev.quantDecision.uk.verdict).label}
+                    </span>
+                    <span
+                      className={`rounded border px-1.5 py-0.5 text-[10.5px] font-semibold ${
+                        verdictBadgeMeta(ev.quantDecision.de.verdict).className
+                      }`}
+                    >
+                      DE {verdictBadgeMeta(ev.quantDecision.de.verdict).label}
+                    </span>
+                    {(() => {
+                      const pq =
+                        ev.quantDecision.primarySite === "DE"
+                          ? ev.quantDecision.de
+                          : ev.quantDecision.uk;
+                      return (
+                        <span className="rounded border border-[#E5E7EB] bg-white px-1.5 py-0.5 text-[10.5px] font-semibold text-[#111827]">
+                          ROIC {pq.cashflow.annualizedRoicPct.toFixed(0)}% · 胜率{" "}
+                          {pq.monteCarlo.profitProbabilityPct.toFixed(0)}% · 峰值 ¥
+                          {pq.cashflow.peakCashTroughRmb.toLocaleString()}
                         </span>
-                        <span className="rounded border border-[#E5E7EB] bg-[#F9FAFB] px-1.5 py-0.5 text-[10.5px] font-medium text-[#374151] tabular-nums">
-                          DE{" "}
-                          {ev.deEvaluation?.grade === "PENDING_COMPETITORS"
-                            ? "待采"
-                            : ev.deEvaluation?.isGradeCapped
-                            ? "C·熔断"
-                            : `${ev.deEvaluation?.grade}级`}
-                        </span>
-                      </>
-                    )}
-                    {isPending && (
-                      <span className="text-[11px] text-[#6B7280] tabular-nums">
-                        初筛 {ev.totalScore}/35分
-                      </span>
-                    )}
+                      );
+                    })()}
                     {item.product && (
                       <Link
                         href={`/products?open=${encodeURIComponent(
@@ -1032,6 +1043,23 @@ export function ResearchListClient({ initialItems }: Props) {
           })}
         </div>
       )}
+
+      {/* Portfolio Cashflow Stacking Modal */}
+      <PortfolioCashflowModal
+        open={portfolioModalOpen}
+        items={items}
+        onClose={() => setPortfolioModalOpen(false)}
+      />
+
+      {/* Live Model Calibration Modal */}
+      <CalibrationManagerModal
+        open={calibrationModalOpen}
+        onClose={() => setCalibrationModalOpen(false)}
+        onChanged={() => {
+          void refreshList();
+          router.refresh();
+        }}
+      />
     </div>
   );
 }

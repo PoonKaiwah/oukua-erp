@@ -1,8 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import type { ResearchFormInput } from "@/lib/evaluation";
+import type { CalibrationPrior, ResearchFormInput } from "@/lib/evaluation";
 import { prepareResearchPersistenceData } from "@/lib/seed-data";
-import { serializeResearch } from "@/lib/research-serializer";
+import {
+  serializeResearch,
+  serializeResearchWithPriors,
+} from "@/lib/research-serializer";
 import { buildCorsHeaders, corsPreflightResponse } from "@/lib/cors";
 import {
   normalizeAndDedupeCompetitors,
@@ -25,17 +28,66 @@ export async function GET(request: NextRequest) {
     const targetSite = searchParams.get("targetSite");
     const q = searchParams.get("q")?.trim().toLowerCase();
 
-    const records = await prisma.productResearch.findMany({
-      include: {
-        competitors: {
-          orderBy: { monthlySales: "desc" },
+    const [records, activeCalibrations] = await Promise.all([
+      prisma.productResearch.findMany({
+        include: {
+          competitors: {
+            orderBy: { monthlySales: "desc" },
+          },
+          snapshots: {
+            orderBy: { createdAt: "desc" },
+            take: 15,
+          },
+          product: true,
         },
-        product: true,
-      },
-      orderBy: { updatedAt: "desc" },
-    });
+        orderBy: { updatedAt: "desc" },
+      }),
+      prisma.modelCalibrationRecord.findMany({
+        where: { isActive: true },
+        orderBy: { createdAt: "desc" },
+      }),
+    ]);
 
-    let items = records.map(serializeResearch);
+    const pickPrior = (
+      researchId: string,
+      site: "UK" | "DE"
+    ): CalibrationPrior | null => {
+      const exact = activeCalibrations.find(
+        (c) => c.site.toUpperCase() === site && c.researchId === researchId
+      );
+      const fallback = activeCalibrations.find(
+        (c) => c.site.toUpperCase() === site && !c.researchId
+      );
+      const hit = exact || fallback;
+      if (!hit) return null;
+      return {
+        id: hit.id,
+        categoryTag: hit.categoryTag,
+        site,
+        actualAvgPrice: hit.actualAvgPrice,
+        actualReturnRatePct: hit.actualReturnRatePct,
+        actualAvgCpc: hit.actualAvgCpc,
+        actualFreightPerKg: hit.actualFreightPerKg,
+        notes: hit.notes,
+        isActive: hit.isActive,
+      };
+    };
+
+    let items = records.map((rec) =>
+      serializeResearchWithPriors(rec, {
+        calibrationPriors: {
+          uk: pickPrior(rec.id, "UK"),
+          de: pickPrior(rec.id, "DE"),
+        },
+      })
+    );
+
+    // Default scientific sort: Verdict tier -> Annualized ROIC -> Monte Carlo profit probability
+    items.sort(
+      (a, b) =>
+        (b.evaluation.sortPriorityKey ?? 0) -
+        (a.evaluation.sortPriorityKey ?? 0)
+    );
 
     if (status && status !== "ALL") {
       items = items.filter((item) => item.status === status);
@@ -75,13 +127,39 @@ export async function GET(request: NextRequest) {
 
 export async function POST(request: NextRequest) {
   try {
-    const body = (await request.json()) as ResearchFormInput;
-    if (!body?.name || !body.name.trim()) {
+    const rawBody = (await request.json()) as ResearchFormInput & {
+      signalKind?: string;
+      signalChannel?: string;
+    };
+    if (!rawBody?.name || !rawBody.name.trim()) {
       return NextResponse.json(
         { error: "请填写产品名称" },
         { status: 400 }
       );
     }
+
+    // Server-side fallback preset for dual-track when signalKind/signalChannel is provided
+    let resolvedTrack = rawBody.strategyTrack;
+    let resolvedWindowDays = rawBody.eventWindowDays;
+    if (!resolvedTrack) {
+      if (rawBody.signalKind === "POLICY_RECALL") {
+        resolvedTrack = "AIR_FAST_TRACK";
+        resolvedWindowDays = resolvedWindowDays ?? 45;
+      } else if (rawBody.signalChannel === "WEATHER_TRIGGER") {
+        resolvedTrack = "AIR_FAST_TRACK";
+        resolvedWindowDays = resolvedWindowDays ?? 30;
+      } else if (rawBody.signalKind === "TREND_72H") {
+        resolvedTrack = "AIR_FAST_TRACK";
+        resolvedWindowDays = resolvedWindowDays ?? 45;
+      } else {
+        resolvedTrack = "SEA_LONG_TERM";
+      }
+    }
+    const body: ResearchFormInput = {
+      ...rawBody,
+      strategyTrack: resolvedTrack,
+      eventWindowDays: resolvedWindowDays,
+    };
 
     const competitors = normalizeAndDedupeCompetitors(
       Array.isArray(body.competitors) ? body.competitors : []

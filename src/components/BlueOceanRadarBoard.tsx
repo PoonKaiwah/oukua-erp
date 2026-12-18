@@ -245,6 +245,7 @@ export function BlueOceanRadarBoard({
       ? `${item.id}::${overrideKw.site}:${overrideKw.keyword}`
       : item.id,
     signalKind: "BLUE_OCEAN",
+    channel: item.channel,
     site: overrideKw ? overrideKw.site : item.site,
     title: overrideKw ? overrideKw.keyword : item.title,
     zhTitle: overrideKw

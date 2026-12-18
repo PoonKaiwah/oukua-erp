@@ -21,8 +21,10 @@ import {
   STATUS_LABELS,
   TARGET_SITE_LABELS,
   type CompetitorInput,
+  type CompetitorSnapshotLike,
   type ResearchFormInput,
   type ResearchStatus,
+  type StrategyTrack,
   type TargetSite,
 } from "@/lib/evaluation";
 import { normalizeCompetitorSite } from "@/lib/competitor-utils";
@@ -85,6 +87,11 @@ const DEFAULT_FORM: ResearchFormInput = {
   weightG: 350,
   shippingRateRmbPerKg: 18,
   airFreightRateRmbPerKg: 48,
+  strategyTrack: "SEA_LONG_TERM",
+  airFreightPricePerKg: 58,
+  eventWindowDays: 45,
+  packingSecondsPerUnit: 60,
+  snapshots: [],
   peakSeasonStartDate: "",
   supplierLeadTimeDays: 7,
   ukTargetPriceGbp: 22.99,
@@ -153,6 +160,12 @@ function toFormState(data?: SerializedResearch): ResearchFormInput {
     weightG: data.weightG,
     shippingRateRmbPerKg: data.shippingRateRmbPerKg,
     airFreightRateRmbPerKg: data.airFreightRateRmbPerKg ?? 48,
+    strategyTrack: data.strategyTrack ?? "SEA_LONG_TERM",
+    airFreightPricePerKg: data.airFreightPricePerKg ?? 58,
+    eventWindowDays: data.eventWindowDays ?? 45,
+    packingSecondsPerUnit: data.packingSecondsPerUnit ?? 60,
+    snapshots: data.snapshots ?? [],
+    calibrationPriors: data.calibrationPriors,
     peakSeasonStartDate: data.peakSeasonStartDate || "",
     supplierLeadTimeDays: data.supplierLeadTimeDays ?? 7,
     ukTargetPriceGbp: data.ukTargetPriceGbp,
@@ -805,6 +818,50 @@ export function ResearchWorkbench({ mode, initialData }: Props) {
           </div>
 
           <div className="flex flex-wrap items-center gap-2 sm:gap-2.5 shrink-0">
+            {/* Dual-Track Strategy Switcher (Sea Long-Term vs Policy/Event Air Fast-Track) */}
+            <div
+              role="group"
+              aria-label="选品运营轨道切换"
+              className="inline-flex items-center rounded-xl border border-[#E5E7EB] bg-[#F3F4F6] p-0.5 text-[11.5px]"
+            >
+              {(
+                [
+                  { key: "SEA_LONG_TERM" as StrategyTrack, label: "🚢 海运长线模式" },
+                  {
+                    key: "AIR_FAST_TRACK" as StrategyTrack,
+                    label: "✈️ 政策/事件空运快反",
+                  },
+                ] as const
+              ).map((opt) => {
+                const active = (form.strategyTrack ?? "SEA_LONG_TERM") === opt.key;
+                return (
+                  <button
+                    key={opt.key}
+                    type="button"
+                    onClick={() => {
+                      if (active) return;
+                      updateField("strategyTrack", opt.key);
+                      if (recordId) {
+                        void handlePatchAndPersist(
+                          { strategyTrack: opt.key },
+                          opt.key === "AIR_FAST_TRACK"
+                            ? "已切换至「政策/事件空运快反」并重算模型"
+                            : "已切换至「海运长线模式」并重算模型"
+                        );
+                      }
+                    }}
+                    className={`rounded-[9px] px-2.5 py-1 font-medium transition cursor-pointer ${
+                      active
+                        ? "bg-white text-[#111827] shadow-[0_1px_2px_rgba(0,0,0,0.06)] border border-[#E5E7EB]"
+                        : "border border-transparent text-[#6B7280] hover:text-[#111827]"
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </div>
+
             {justSaved ? (
               <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-xs font-medium text-emerald-700">
                 <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />
@@ -1084,6 +1141,13 @@ export function ResearchWorkbench({ mode, initialData }: Props) {
               }, 3500);
             }}
             onChangeCompetitors={handleCompetitorsChange}
+            onSnapshotsUpdated={(nextSnapshots: CompetitorSnapshotLike[]) => {
+              setForm((prev) => {
+                const next = { ...prev, snapshots: nextSnapshots };
+                formRef.current = next;
+                return next;
+              });
+            }}
           />
 
           {/* Block C: Deterministic Profit Stress Matrix + FBA Threshold + Sea Freight Gate + Live Rates */}
@@ -1092,6 +1156,7 @@ export function ResearchWorkbench({ mode, initialData }: Props) {
             onsite={evaluation.onsite}
             profit={evaluation.profit}
             seaFreight={evaluation.seaFreight}
+            quantDecision={evaluation.quantDecision}
             initialRateSyncNote={rateSyncNote}
             onChange={updateField}
           />

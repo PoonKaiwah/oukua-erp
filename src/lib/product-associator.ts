@@ -10,6 +10,7 @@ export const PRODUCT_ASSOC_AI_CACHE_KEY = "PRODUCT_ASSOC_AI_CACHE_V2";
 export interface AssociateSignalInput {
   signalId: string;
   signalKind: "TREND_72H" | "POLICY_RECALL" | "BLUE_OCEAN";
+  channel?: string;
   site: "UK" | "DE" | "BOTH";
   title: string;
   zhTitle?: string;

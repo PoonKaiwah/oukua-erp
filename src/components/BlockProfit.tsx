@@ -13,6 +13,7 @@ import {
   Plane,
 } from "lucide-react";
 import type {
+  DualMarketplaceQuantDecision,
   OnSiteMetrics,
   ProfitMetrics,
   ResearchFormInput,
@@ -31,6 +32,7 @@ interface Props {
   onsite: OnSiteMetrics;
   profit: ProfitMetrics;
   seaFreight: SeaFreightSummary;
+  quantDecision?: DualMarketplaceQuantDecision;
   initialRateSyncNote?: string | null;
   onChange: <K extends keyof ResearchFormInput>(
     key: K,
@@ -286,6 +288,7 @@ export function BlockProfit({
   onsite,
   profit,
   seaFreight,
+  quantDecision,
   initialRateSyncNote,
   onChange,
 }: Props) {
@@ -395,6 +398,12 @@ export function BlockProfit({
 
   const ukActive = form.targetSite === "UK" || form.targetSite === "UK_DE";
   const deActive = form.targetSite === "DE" || form.targetSite === "UK_DE";
+  const isAirFastTrack = form.strategyTrack === "AIR_FAST_TRACK";
+  const primaryQuant = quantDecision
+    ? quantDecision.primarySite === "DE"
+      ? quantDecision.de
+      : quantDecision.uk
+    : null;
 
   const ukMedianRef = useMemo(() => {
     if (
@@ -607,7 +616,138 @@ export function BlockProfit({
               className="w-full rounded-xl border border-[#E5E7EB] bg-[#F9FAFB] px-3 py-2 text-sm tabular-nums text-[#111827] focus:border-[#111827] focus:bg-white focus:outline-none"
             />
           </div>
+          <div>
+            <label
+              className="mb-1.5 block text-xs font-medium text-[#374151]"
+              title="国内单件手工质检、组装、套袋、贴 FNSKU 与欧英代标签耗时（秒），用于核算打包时薪创利"
+            >
+              单件打包/贴标耗时 (秒)
+            </label>
+            <NumberInput
+              allowDecimal={false}
+              min={5}
+              emptyFallback={60}
+              value={form.packingSecondsPerUnit ?? 60}
+              onChange={(v) =>
+                onChange("packingSecondsPerUnit", Math.max(5, Math.round(v || 60)))
+              }
+              placeholder="默认 60"
+              className="w-full rounded-xl border border-[#E5E7EB] bg-[#F9FAFB] px-3 py-2 text-sm tabular-nums text-[#111827] focus:border-[#111827] focus:bg-white focus:outline-none"
+            />
+          </div>
         </div>
+
+        {/* Manual Packing Labor Efficiency Readout */}
+        {primaryQuant && (
+          <div
+            className={`flex flex-wrap items-center justify-between gap-2 rounded-xl border px-4 py-2.5 text-xs tabular-nums ${
+              primaryQuant.packingEfficiency.warning
+                ? "border-amber-200 bg-amber-50/75 text-amber-900"
+                : "border-[#E5E7EB] bg-[#F9FAFB] text-[#374151]"
+            }`}
+          >
+            <div className="flex flex-wrap items-center gap-3">
+              <span className="font-semibold text-[#111827]">
+                国内手工打包人效
+              </span>
+              <span>
+                首单 {primaryQuant.packingEfficiency.firstBatchUnits} 件预计总工时{" "}
+                <strong className="text-[#111827]">
+                  {primaryQuant.packingEfficiency.firstBatchPackingHours}h
+                </strong>
+              </span>
+              <span>
+                单小时打包创利{" "}
+                <strong
+                  className={
+                    primaryQuant.packingEfficiency.warning
+                      ? "text-amber-800"
+                      : "text-emerald-700"
+                  }
+                >
+                  ¥{primaryQuant.packingEfficiency.profitPerPackingHourRmb.toFixed(1)}/h
+                </strong>
+              </span>
+            </div>
+            <span className="text-[11px] opacity-85">
+              {primaryQuant.packingEfficiency.warning
+                ? "⚠️ 低于 ¥80/h 人效警戒线，建议简化组装或外包贴标"
+                : "✓ 人效健康（≥ ¥80/h）"}
+            </span>
+          </div>
+        )}
+
+        {/* Air Fast-Track Strategy Panel (shown when strategyTrack === AIR_FAST_TRACK) */}
+        {isAirFastTrack && (
+          <div className="rounded-2xl border border-[#BFDBFE] bg-[#F0F7FF]/60 p-4 space-y-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-xs font-semibold text-[#111827]">
+                <Plane className="h-4 w-4 text-[#0071E3]" />
+                <span>政策/事件空运快反参数（15 天空运 DDP 上架 · 豁免 5 年衰减与小样本锁）</span>
+              </div>
+              {primaryQuant && (
+                <span className="rounded-full border border-[#BFDBFE] bg-white px-2.5 py-0.5 text-[11px] font-semibold text-[#0071E3] tabular-nums">
+                  建议防压货安全首单：{primaryQuant.cashflow.recommendedSafeBatchUnits} 件（150–300 件）
+                </span>
+              )}
+            </div>
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 tabular-nums">
+              <div>
+                <label className="mb-1 block text-xs font-medium text-[#374151]">
+                  空运 DDP 单价 (RMB/kg)
+                </label>
+                <NumberInput
+                  min={1}
+                  emptyFallback={58}
+                  value={form.airFreightPricePerKg ?? 58}
+                  onChange={(v) => onChange("airFreightPricePerKg", v)}
+                  placeholder="默认 58"
+                  className="w-full rounded-xl border border-[#E5E7EB] bg-white px-3 py-2 text-sm text-[#111827] focus:border-[#111827] focus:outline-none"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-medium text-[#374151]">
+                  预计红利窗口 (天)
+                </label>
+                <NumberInput
+                  allowDecimal={false}
+                  min={5}
+                  emptyFallback={45}
+                  value={form.eventWindowDays ?? 45}
+                  onChange={(v) =>
+                    onChange("eventWindowDays", Math.max(5, Math.round(v || 45)))
+                  }
+                  placeholder="政策45 / 气象30"
+                  className="w-full rounded-xl border border-[#E5E7EB] bg-white px-3 py-2 text-sm text-[#111827] focus:border-[#111827] focus:outline-none"
+                />
+              </div>
+              <div className="rounded-xl border border-[#E5E7EB] bg-white px-3.5 py-2 flex flex-col justify-center">
+                <div className="text-[11px] text-[#6B7280]">
+                  扣除 15 天上架 · 有效黄金售卖期
+                </div>
+                <div
+                  className={`mt-0.5 text-sm font-semibold ${
+                    (form.eventWindowDays ?? 45) < 25
+                      ? "text-red-600"
+                      : "text-emerald-700"
+                  }`}
+                >
+                  {Math.max(0, (form.eventWindowDays ?? 45) - 15)} 天
+                  {(form.eventWindowDays ?? 45) < 25
+                    ? "（<10天红线拦截）"
+                    : "（60天快反达标）"}
+                </div>
+                {primaryQuant && (
+                  <div className="mt-0.5 text-[10.5px] text-[#6B7280]">
+                    空运计费重 {primaryQuant.freightBillableWeightG}g · 头程占售价{" "}
+                    {primaryQuant.headFreightShareOfPricePct}%
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
 
         {/* Volumetric Weight (/5000) & Landed Cost Summary Strip */}
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#E5E7EB] bg-[#F9FAFB] px-4 py-3 text-xs tabular-nums">

@@ -17,10 +17,14 @@ import {
   ChevronRight,
   Lightbulb,
   Zap,
+  Camera,
+  ShieldCheck,
+  Target,
 } from "lucide-react";
 import {
   calculateOnSiteMetrics,
   type CompetitorInput,
+  type CompetitorSnapshotLike,
   type EvaluationResult,
   type ResearchFormInput,
 } from "@/lib/evaluation";
@@ -76,6 +80,7 @@ interface Props {
     syncMessage?: string,
     alreadyPersisted?: boolean
   ) => void;
+  onSnapshotsUpdated?: (snapshots: CompetitorSnapshotLike[]) => void;
 }
 
 const EMPTY_COMPETITOR: CompetitorInput = {
@@ -130,6 +135,7 @@ export function BlockOnSite({
   onChangeField,
   onAppliedVocResult,
   onChangeCompetitors,
+  onSnapshotsUpdated,
 }: Props) {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const prevTargetSiteRef = useRef(form.targetSite);
@@ -152,6 +158,7 @@ export function BlockOnSite({
   );
   const [fetchingAsin, setFetchingAsin] = useState(false);
   const [refreshNote, setRefreshNote] = useState<string | null>(null);
+  const [savingSnapshot, setSavingSnapshot] = useState(false);
 
   const [feedback, setFeedback] = useState<{
     type: "success" | "info" | "error";
@@ -335,6 +342,66 @@ export function BlockOnSite({
     () => calculateOnSiteMetrics(filteredCompetitors),
     [filteredCompetitors]
   );
+
+  // Active site quant analysis from Execution Pack A
+  const activeQuantSite: "UK" | "DE" =
+    activeSiteTab === "DE"
+      ? "DE"
+      : activeSiteTab === "UK"
+      ? "UK"
+      : evaluation.quantDecision.primarySite;
+  const activeQuant =
+    activeQuantSite === "DE"
+      ? evaluation.quantDecision.de
+      : evaluation.quantDecision.uk;
+
+  const handleSaveSnapshot = async () => {
+    if (!researchId) {
+      setFeedback({
+        type: "info",
+        text: "请先点击顶部「保存调研数据」落库后，再保存竞品复采快照。",
+      });
+      return;
+    }
+    setSavingSnapshot(true);
+    setFeedback(null);
+    try {
+      const res = await fetch(`/api/research/${researchId}/snapshot`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          site: activeSiteTab === "ALL" ? "BOTH" : activeSiteTab,
+        }),
+      });
+      const json = (await res.json()) as {
+        ok?: boolean;
+        createdCount?: number;
+        snapshots?: CompetitorSnapshotLike[];
+        error?: string;
+      };
+      if (!res.ok || !json.ok) {
+        setFeedback({
+          type: "error",
+          text: json.error || "保存复采快照失败，请确认当前站点已有有效清洗样本。",
+        });
+        return;
+      }
+      if (Array.isArray(json.snapshots) && onSnapshotsUpdated) {
+        onSnapshotsUpdated(json.snapshots);
+      }
+      setFeedback({
+        type: "success",
+        text: `已保存 ${json.createdCount ?? 1} 条清洗快照（T0 / T+14 漂移基线已更新，后续复采将自动计算中位价漂移与新链接增量）。`,
+      });
+    } catch {
+      setFeedback({
+        type: "error",
+        text: "网络异常，保存竞品复采快照失败。",
+      });
+    } finally {
+      setSavingSnapshot(false);
+    }
+  };
 
   // Auto-generated read-only pain-point & differentiation insights
   const autoInsights = useMemo(
@@ -1467,6 +1534,82 @@ export function BlockOnSite({
         </div>
       </div>
 
+      {/* Data Cleaning Health Strip + Snapshot Drift Action */}
+      <div className="mt-4 flex flex-col gap-2.5 rounded-xl border border-[#E5E7EB] bg-[#F9FAFB] px-4 py-3 text-xs lg:flex-row lg:items-center lg:justify-between">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 tabular-nums">
+          <span className="inline-flex items-center gap-1.5 font-semibold text-[#111827]">
+            <ShieldCheck className="h-3.5 w-3.5 text-[#0071E3]" />
+            <span>
+              {activeQuantSite === "DE" ? "🇩🇪 DE" : "🇬🇧 UK"} 数据降噪体检
+            </span>
+          </span>
+          <span className="text-[#4B5563]">
+            已过滤{" "}
+            <strong className="text-[#111827]">
+              {activeQuant.cleanResult.removedSummary.totalRemoved}
+            </strong>{" "}
+            条噪点（广告 {activeQuant.cleanResult.removedSummary.sponsored} · 僵尸{" "}
+            {activeQuant.cleanResult.removedSummary.zombie} · 不相关{" "}
+            {activeQuant.cleanResult.removedSummary.irrelevant} · IQR异常{" "}
+            {activeQuant.cleanResult.removedSummary.priceOutliers}）
+          </span>
+          <span className="text-[#D1D5DB]">·</span>
+          <span className="text-[#4B5563]">
+            有效样本{" "}
+            <strong className="text-[#111827]">
+              {activeQuant.cleanResult.cleanSamples.length}
+            </strong>{" "}
+            条
+          </span>
+          <span className="text-[#D1D5DB]">·</span>
+          <span
+            className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-medium ${
+              activeQuant.cleanResult.dataConfidencePct >= 80
+                ? "border-emerald-200 bg-emerald-50 text-emerald-700"
+                : activeQuant.cleanResult.dataConfidencePct >= 55
+                ? "border-[#BFDBFE] bg-[#F0F7FF] text-[#0071E3]"
+                : "border-amber-200 bg-amber-50 text-amber-800"
+            }`}
+          >
+            数据置信度 {activeQuant.cleanResult.dataConfidencePct}% ·{" "}
+            {activeQuant.cleanResult.confidenceLabel}
+          </span>
+          {activeQuant.cleanResult.driftMetrics && (
+            <span
+              className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-medium ${
+                activeQuant.cleanResult.driftMetrics.driftWarning
+                  ? "border-amber-300 bg-amber-50 text-amber-900"
+                  : "border-[#E5E7EB] bg-white text-[#374151]"
+              }`}
+              title={activeQuant.cleanResult.driftMetrics.driftSummary}
+            >
+              较上次复采价格漂移{" "}
+              {activeQuant.cleanResult.driftMetrics.priceDriftPct >= 0 ? "+" : ""}
+              {activeQuant.cleanResult.driftMetrics.priceDriftPct.toFixed(1)}% ·
+              新链接{" "}
+              {activeQuant.cleanResult.driftMetrics.newListingsDelta >= 0
+                ? "+"
+                : ""}
+              {activeQuant.cleanResult.driftMetrics.newListingsDelta}
+            </span>
+          )}
+        </div>
+
+        <button
+          type="button"
+          onClick={() => void handleSaveSnapshot()}
+          disabled={savingSnapshot || activeQuant.cleanResult.cleanSamples.length === 0}
+          className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-[#E5E7EB] bg-white px-3 py-1.5 text-xs font-medium text-[#111827] hover:bg-[#F3F4F6] transition disabled:opacity-50 cursor-pointer self-start lg:self-auto"
+        >
+          {savingSnapshot ? (
+            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+          ) : (
+            <Camera className="h-3.5 w-3.5 text-[#4B5563]" />
+          )}
+          <span>{savingSnapshot ? "保存中..." : "📸 保存当前快照"}</span>
+        </button>
+      </div>
+
       {/* 4 Key Analytics Cards (Strictly Isolated by Selected Site Tab) */}
       <div className="mt-4 grid grid-cols-1 gap-3.5 sm:grid-cols-2 xl:grid-cols-4">
         {/* Card 1: Monthly Sales & Site-Isolated Average Price */}
@@ -1605,58 +1748,292 @@ export function BlockOnSite({
           </div>
         </div>
 
-        {/* Card 4: Recent 180-day New Listings & Weak Competitor Vulnerabilities */}
+        {/* Card 4: True Weak Competitor Vulnerabilities vs 90-Day Stampede Alert */}
         <div
           className={`rounded-xl border p-4 tabular-nums ${
-            activeMetrics.weakCompetitorCount >= 2 || activeMetrics.hasHotNewListing
+            activeQuant.cleanResult.stampedeRisk
+              ? "border-red-200 bg-red-50/55"
+              : activeQuant.cleanResult.trueWeakCompetitorCount >= 2
               ? "border-emerald-200/80 bg-emerald-50/50"
               : "border-[#E5E7EB] bg-[#F9FAFB]"
           }`}
         >
-          <div className="flex items-center justify-between text-[11px] font-medium text-[#6B7280]">
-            <span>{scopePrefix}弱竞品漏洞 &amp; 新品</span>
-            <span className="rounded border border-[#E5E7EB] bg-white px-1.5 py-0.5 text-[10px] font-medium text-[#374151]">
-              新品 {activeMetrics.recent180dCount} 条
-            </span>
+          <div className="flex items-center justify-between gap-1 text-[11px] font-medium text-[#6B7280]">
+            <span>{activeQuantSite} 真弱竞品漏洞 &amp; 抄款潮</span>
+            {activeQuant.cleanResult.stampedeRisk ? (
+              <span className="rounded border border-red-200 bg-red-100 px-1.5 py-0.5 text-[10px] font-semibold text-red-700">
+                ⚠️ 近90天抄款扎堆
+              </span>
+            ) : (
+              <span className="rounded border border-[#E5E7EB] bg-white px-1.5 py-0.5 text-[10px] font-medium text-[#374151]">
+                90天新链 {activeQuant.cleanResult.recent90dListings.length} 条
+              </span>
+            )}
           </div>
           <div className="mt-2 flex flex-wrap items-center gap-x-2.5 gap-y-1">
             <span
               className={`inline-flex items-center gap-1 text-base font-semibold ${
-                activeMetrics.weakCompetitorCount >= 2
+                activeQuant.cleanResult.trueWeakCompetitorCount >= 2
                   ? "text-emerald-800"
-                  : activeMetrics.weakCompetitorCount === 1
+                  : activeQuant.cleanResult.trueWeakCompetitorCount === 1
                   ? "text-[#111827]"
                   : "text-[#6B7280]"
               }`}
             >
-              {activeMetrics.weakCompetitorCount >= 2 && (
+              {activeQuant.cleanResult.trueWeakCompetitorCount >= 2 && (
                 <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" />
               )}
-              <span>弱竞品漏洞 {activeMetrics.weakCompetitorCount} 条</span>
-            </span>
-            {activeMetrics.hasHotNewListing && (
-              <span className="rounded bg-emerald-100/80 px-1.5 py-0.5 text-[10.5px] font-medium text-emerald-800">
-                高销新品 {activeMetrics.hotNewListings.length}
+              <span>
+                真弱竞品漏洞 {activeQuant.cleanResult.trueWeakCompetitorCount} 条
               </span>
-            )}
+            </span>
           </div>
           <div className="mt-1 truncate text-[11px] text-[#6B7280]">
-            {activeMetrics.weakCompetitors.length > 0 ? (
-              <span>
-                代表 ASIN{" "}
-                <strong className="font-mono text-[#111827]">
-                  {activeMetrics.weakCompetitors[0].asin}
-                </strong>{" "}
-                ({activeMetrics.weakCompetitors[0].reviewsCount}评 ·{" "}
-                {activeMetrics.weakCompetitors[0].rating}★ ·{" "}
-                {activeMetrics.weakCompetitors[0].monthlySales}/月)
+            {activeQuant.cleanResult.stampedeRisk ? (
+              <span className="text-red-700 font-medium">
+                {activeQuant.cleanResult.stampedeListings.length} 条同价段抄款新链涌入，红海前夜预警
               </span>
-            ) : activeMetrics.sampleCount === 0 ? (
-              "待采集数据（<50评或<4.2★且月销≥100）"
+            ) : activeQuant.cleanResult.trueWeakCompetitors.length > 0 ? (
+              <span>
+                老弱代表{" "}
+                <strong className="font-mono text-[#111827]">
+                  {activeQuant.cleanResult.trueWeakCompetitors[0].asin}
+                </strong>{" "}
+                ({activeQuant.cleanResult.trueWeakCompetitors[0].reviewsCount}评 ·{" "}
+                {activeQuant.cleanResult.trueWeakCompetitors[0].rating}★ ·{" "}
+                {activeQuant.cleanResult.trueWeakCompetitors[0].monthlySales}/月)
+              </span>
+            ) : activeQuant.cleanResult.cleanSamples.length === 0 ? (
+              "待采集清洗有效样本（>180天老弱残兵）"
             ) : (
-              `评论 P50: ${activeMetrics.medianReviewsCount} 条 · 暂无明显弱竞品漏洞`
+              `评论 P50: ${activeQuant.pocketResult.medianReviews} 条 · 暂无真弱竞品`
             )}
           </div>
+        </div>
+      </div>
+
+      {/* Deep Structural Metrics Strip */}
+      {activeQuant.cleanResult.cleanSamples.length > 0 && (
+        <div className="mt-3 grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-5 tabular-nums">
+          <div className="rounded-xl border border-[#E5E7EB] bg-white px-3.5 py-2.5">
+            <div className="text-[10.5px] text-[#6B7280]">销量评论比 (S/R)</div>
+            <div className="mt-0.5 text-sm font-semibold text-[#111827]">
+              {activeQuant.pocketResult.salesToReviewRatio.toFixed(2)}x
+            </div>
+            <div className="text-[10px] text-[#9CA3AF]">月销 / max(评,10)</div>
+          </div>
+          <div className="rounded-xl border border-[#E5E7EB] bg-white px-3.5 py-2.5">
+            <div className="text-[10.5px] text-[#6B7280]">腰部长尾存活率 (#6–#15)</div>
+            <div
+              className={`mt-0.5 text-sm font-semibold ${
+                activeQuant.pocketResult.tailSurvivalRatePct < 20
+                  ? "text-red-600"
+                  : "text-emerald-700"
+              }`}
+            >
+              {activeQuant.pocketResult.tailSurvivalRatePct.toFixed(1)}%
+            </div>
+            <div className="text-[10px] text-[#9CA3AF]">
+              月销 ≥150 占比（样本 {activeQuant.pocketResult.tailSampleSize}）
+            </div>
+          </div>
+          <div className="rounded-xl border border-[#E5E7EB] bg-white px-3.5 py-2.5">
+            <div className="text-[10.5px] text-[#6B7280]">平均变体数 / 自营占位</div>
+            <div
+              className={`mt-0.5 text-sm font-semibold ${
+                activeQuant.pocketResult.variationSpreadWarning
+                  ? "text-amber-700"
+                  : "text-[#111827]"
+              }`}
+            >
+              {activeQuant.pocketResult.avgVariationCount.toFixed(1)} 个
+              <span className="ml-1.5 text-xs font-normal text-[#6B7280]">
+                · 自营 {activeQuant.pocketResult.amazonSelfCount}
+              </span>
+            </div>
+            <div className="text-[10px] text-[#9CA3AF]">
+              {activeQuant.pocketResult.variationSpreadWarning
+                ? "⚠️ >6 提示压货分散"
+                : `CN 卖家占比 ${activeQuant.pocketResult.cnSellerRatioPct}%`}
+            </div>
+          </div>
+          <div className="rounded-xl border border-[#E5E7EB] bg-white px-3.5 py-2.5">
+            <div className="text-[10.5px] text-[#6B7280]">页面质量代差率</div>
+            <div className="mt-0.5 text-sm font-semibold text-[#111827]">
+              {activeQuant.pocketResult.pageQualityGapRatePct.toFixed(1)}%
+            </div>
+            <div className="text-[10px] text-[#9CA3AF]">缺A+/视频或低星仍出单</div>
+          </div>
+          <div className="rounded-xl border border-[#E5E7EB] bg-white px-3.5 py-2.5">
+            <div className="text-[10.5px] text-[#6B7280]">评论追赶周期</div>
+            <div
+              className={`mt-0.5 text-sm font-semibold ${
+                activeQuant.pocketResult.moatIrreversible
+                  ? "text-red-600"
+                  : "text-[#111827]"
+              }`}
+            >
+              {activeQuant.pocketResult.reviewCatchupMonths >= 36
+                ? "36+ 月"
+                : `${activeQuant.pocketResult.reviewCatchupMonths} 个月`}
+            </div>
+            <div className="text-[10px] text-[#9CA3AF]">
+              {activeQuant.pocketResult.moatIrreversible
+                ? "⚠️ 评论鸿沟不可逆"
+                : `Vine30+月增${activeQuant.pocketResult.entrantMonthlyReviewsEst}`}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Compact Visualization Row: 3-Band Price Niche Pockets + PPC Break-Even CPC Matrix */}
+      <div className="mt-4 grid grid-cols-1 gap-4 xl:grid-cols-12">
+        {/* Left 7 cols: 3-Band Ecological Price Pocket Analyzer */}
+        <div className="xl:col-span-7 rounded-xl border border-[#E5E7EB] bg-[#F9FAFB] p-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 text-xs font-semibold text-[#111827]">
+              <Target className="h-3.5 w-3.5 text-[#0071E3]" />
+              <span>
+                {activeQuantSite} 3 段价格生态位空洞分析
+              </span>
+            </div>
+            {activeQuant.pocketResult.recommendedPocket && (
+              <span className="rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10.5px] font-semibold text-emerald-700">
+                推荐切入：{activeQuant.pocketResult.recommendedPocket.label.split("（")[0]} (
+                {activeQuant.pocketResult.recommendedPocket.priceRangeLabel})
+              </span>
+            )}
+          </div>
+
+          {activeQuant.pocketResult.pockets.length === 0 ? (
+            <div className="rounded-lg border border-dashed border-[#D1D5DB] bg-white px-4 py-6 text-center text-xs text-[#6B7280]">
+              采集或导入至少 3 条 {activeQuantSite} 站点有效竞品后，系统将自动切分低价/主流/溢价三段价格生态位。
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3 tabular-nums">
+              {activeQuant.pocketResult.pockets.map((pocket) => (
+                <div
+                  key={pocket.bandKey}
+                  className={`rounded-xl border p-3 transition ${
+                    pocket.isRecommended
+                      ? "border-[#0071E3] bg-white ring-1 ring-[#0071E3]/15"
+                      : "border-[#E5E7EB] bg-white"
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-1">
+                    <span className="text-[11px] font-semibold text-[#111827] truncate">
+                      {pocket.label.split("（")[0]}
+                    </span>
+                    {pocket.isRecommended && (
+                      <span className="shrink-0 rounded bg-[#0071E3] px-1.5 py-0.5 text-[9.5px] font-semibold text-white">
+                        推荐
+                      </span>
+                    )}
+                  </div>
+                  <div className="mt-1 font-mono text-xs font-semibold text-[#111827]">
+                    {pocket.priceRangeLabel}
+                  </div>
+                  <div className="mt-2 space-y-1 text-[10.5px] text-[#6B7280]">
+                    <div className="flex justify-between">
+                      <span>链接 / 均月销</span>
+                      <strong className="text-[#111827]">
+                        {pocket.listingCount} / {pocket.avgMonthlySales}
+                      </strong>
+                    </div>
+                    <div className="flex justify-between">
+                      <span>中位评 / 评分</span>
+                      <strong className="text-[#111827]">
+                        {pocket.medianReviews} / {pocket.medianRating || "-"}★
+                      </strong>
+                    </div>
+                    <div className="flex justify-between">
+                      <span>A+/Video 覆盖</span>
+                      <strong className="text-[#111827]">
+                        {pocket.aplusVideoCoveragePct}%
+                      </strong>
+                    </div>
+                    <div className="flex justify-between">
+                      <span>防御硬度</span>
+                      <strong className="text-[#111827]">
+                        {pocket.defenseHardness}
+                      </strong>
+                    </div>
+                  </div>
+                  <div className="mt-2 border-t border-gray-100 pt-1.5 flex items-center justify-between text-[10.5px]">
+                    <span className="text-[#6B7280]">空洞机会指数</span>
+                    <span
+                      className={`font-bold ${
+                        pocket.isRecommended
+                          ? "text-[#0071E3]"
+                          : "text-[#111827]"
+                      }`}
+                    >
+                      {pocket.pocketOpportunityIndex} / 100
+                    </span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
+        {/* Right 5 cols: PPC First-Principles Break-Even CPC Survival Matrix */}
+        <div className="xl:col-span-5 rounded-xl border border-[#E5E7EB] bg-[#F9FAFB] p-4 space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-semibold text-[#111827]">
+              {activeQuantSite} PPC 保本 CPC 生存矩阵
+            </span>
+            <span className="rounded border border-[#E5E7EB] bg-white px-1.5 py-0.5 text-[10px] font-medium text-[#6B7280]">
+              {activeQuant.cpcSurvivalMatrix[0]?.dataSource === "CALIBRATED"
+                ? "实盘校准"
+                : "推算"}
+            </span>
+          </div>
+
+          <div className="overflow-hidden rounded-xl border border-[#E5E7EB] bg-white">
+            <table className="w-full text-left text-[11px] tabular-nums">
+              <thead>
+                <tr className="border-b border-gray-100 bg-[#F9FAFB] text-[10px] text-[#6B7280]">
+                  <th className="py-2 pl-3 pr-1.5">转化率 CVR</th>
+                  <th className="px-1.5 py-2 text-right">保本最大 CPC</th>
+                  <th className="px-1.5 py-2 text-right">理论 ACOS 地板</th>
+                  <th className="py-2 pl-1.5 pr-3 text-right">判定</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-gray-100">
+                {activeQuant.cpcSurvivalMatrix.map((row) => (
+                  <tr key={row.cvrPct}>
+                    <td className="py-2 pl-3 pr-1.5 font-semibold text-[#111827]">
+                      {row.cvrPct}%
+                    </td>
+                    <td className="px-1.5 py-2 text-right font-semibold text-[#111827]">
+                      {activeQuant.currencySymbol}
+                      {row.maxBreakEvenCpcLocal.toFixed(2)}
+                    </td>
+                    <td className="px-1.5 py-2 text-right text-[#4B5563]">
+                      {row.theoreticalAcosFloorPct.toFixed(1)}%
+                    </td>
+                    <td className="py-2 pl-1.5 pr-3 text-right">
+                      <span
+                        className={`inline-flex rounded-full px-1.5 py-0.5 text-[10px] font-semibold ${
+                          row.isSurvivable
+                            ? "bg-emerald-50 text-emerald-700"
+                            : "bg-red-50 text-red-700"
+                        }`}
+                      >
+                        {row.isSurvivable ? "可存活" : "易倒挂"}
+                      </span>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <p className="text-[10.5px] leading-relaxed text-[#6B7280] tabular-nums">
+            参考点击单价 {activeQuant.currencySymbol}
+            {activeQuant.cpcSurvivalMatrix[0]?.referenceCpcLocal.toFixed(2) ?? "--"}
+            ；当保本最大 CPC 低于行业点击均价时，新品冷启动广告将陷入负循环。
+          </p>
         </div>
       </div>
 

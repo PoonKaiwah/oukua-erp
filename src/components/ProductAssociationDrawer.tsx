@@ -55,6 +55,50 @@ function parseFirstPrice(band?: string, fallback = 15.99): number {
   return Number.isFinite(single) && single > 1 ? single : fallback;
 }
 
+function resolvePresetTrackFromSignal(signal: AssociateSignalInput | null): {
+  strategyTrack: "SEA_LONG_TERM" | "AIR_FAST_TRACK";
+  eventWindowDays: number;
+  badgeText: string;
+} {
+  if (!signal) {
+    return {
+      strategyTrack: "SEA_LONG_TERM",
+      eventWindowDays: 45,
+      badgeText: "🚢 预设海运长线",
+    };
+  }
+  if (signal.signalKind === "POLICY_RECALL") {
+    return {
+      strategyTrack: "AIR_FAST_TRACK",
+      eventWindowDays: 45,
+      badgeText: "✈️ 自动预设空运快反（政策/召回 45天窗口）",
+    };
+  }
+  const isWeatherSignal =
+    signal.channel === "WEATHER_TRIGGER" ||
+    signal.signalId.startsWith("weather-") ||
+    signal.signalId.startsWith("dwd-");
+  if (isWeatherSignal) {
+    return {
+      strategyTrack: "AIR_FAST_TRACK",
+      eventWindowDays: 30,
+      badgeText: "✈️ 自动预设空运快反（气象 30天窗口）",
+    };
+  }
+  if (signal.signalKind === "TREND_72H") {
+    return {
+      strategyTrack: "AIR_FAST_TRACK",
+      eventWindowDays: 45,
+      badgeText: "✈️ 自动预设空运快反（72h突发飙升 45天窗口）",
+    };
+  }
+  return {
+    strategyTrack: "SEA_LONG_TERM",
+    eventWindowDays: 45,
+    badgeText: "🚢 自动预设海运长线模式",
+  };
+}
+
 export function ProductAssociationDrawer({
   activeSignal,
   activeSignalMark,
@@ -113,6 +157,7 @@ export function ProductAssociationDrawer({
 
       const ukTargetPriceGbp = parseFirstPrice(concept.ukPriceBand, 15.99);
       const deTargetPriceEur = parseFirstPrice(concept.dePriceBand, 17.99);
+      const trackPreset = resolvePresetTrackFromSignal(activeSignal);
 
       const res = await fetch("/api/research", {
         method: "POST",
@@ -121,6 +166,10 @@ export function ProductAssociationDrawer({
           name: concept.nameCn,
           targetSite,
           status: "RESEARCHING",
+          strategyTrack: trackPreset.strategyTrack,
+          eventWindowDays: trackPreset.eventWindowDays,
+          airFreightPricePerKg: 58,
+          packingSecondsPerUnit: 60,
           dataOrigin:
             concept.sourceEngine === "ai_deep"
               ? "首页 AI 联想与交叉验证"
@@ -206,6 +255,7 @@ export function ProductAssociationDrawer({
     }
 
     const isBusy = loadingFree || loadingAi;
+    const activeTrackPreset = resolvePresetTrackFromSignal(activeSignal);
 
     return (
       <div className="rounded-2xl border border-[#E5E7EB] bg-white p-4 sm:p-5 space-y-3.5">
@@ -226,6 +276,17 @@ export function ProductAssociationDrawer({
             <p className="text-xs text-[#4B5563] line-clamp-2 leading-snug">
               基于信号：{activeSignal.zhTitle || activeSignal.title}
             </p>
+            <div className="pt-0.5">
+              <span
+                className={`inline-flex items-center rounded-md border px-2 py-0.5 text-[10.5px] font-medium ${
+                  activeTrackPreset.strategyTrack === "AIR_FAST_TRACK"
+                    ? "border-amber-200 bg-amber-50 text-amber-800"
+                    : "border-[#E5E7EB] bg-[#F9FAFB] text-[#4B5563]"
+                }`}
+              >
+                {activeTrackPreset.badgeText}
+              </span>
+            </div>
             <div className="pt-1">
               <SignalMarkActions
                 signalId={activeSignal.signalId}
