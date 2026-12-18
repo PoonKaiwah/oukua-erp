@@ -87,8 +87,11 @@ export function PolicyBulletinsBoard({
         return;
       }
       setData(json);
+      if (json.aiSummarized) {
+        window.dispatchEvent(new Event("erp-ai-usage-updated"));
+      }
       setNotice(
-        `已同步最新英德官方与监管公报：筛出 ${json.counts.total} 条影响消费需求的政策/召回信号（UK ${json.counts.ukCount} · DE ${json.counts.deCount}）。`
+        `已绕过旧缓存并同步最新英德官方公报：共 ${json.counts.total} 条有效政策/召回信号（UK ${json.counts.ukCount} · DE ${json.counts.deCount}），已重新解码实体并生成完整原文总结与双语需求传导。`
       );
     } catch {
       setNotice("网络异常，未能连接英德官方公报接口。");
@@ -116,8 +119,11 @@ export function PolicyBulletinsBoard({
         const hay = [
           item.title,
           item.zhTitle,
+          item.titleEn || "",
           item.summary,
           item.zhSummary,
+          item.fullSummaryZh || "",
+          item.demandLogic,
           item.sourcingKeywordCn,
           ...item.suggestedGoods,
         ]
@@ -333,21 +339,23 @@ export function PolicyBulletinsBoard({
           当前筛选条件下暂无匹配的英德官方政策或产品召回公报（可切换「全部」或点击右上角「立即刷新政策公报」）。
         </div>
       ) : (
-        <div className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:max-h-[calc(100vh-310px)] lg:min-h-[420px] lg:overflow-y-auto pr-1">
+        <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2 items-stretch lg:max-h-[calc(100vh-310px)] lg:min-h-[420px] lg:overflow-y-auto pr-1">
           {visibleItems.map((item) => {
             const catMeta = POLICY_CATEGORY_META[item.category];
             const lvlMeta = POLICY_IMPACT_LEVEL_META[item.impactLevel];
             const isSelected = activeSignalId === item.id;
+            const summaryText =
+              item.fullSummaryZh || item.zhSummary || item.summary;
             return (
               <article
                 key={item.id}
-                className={`rounded-xl border p-3.5 flex flex-col justify-between gap-2.5 transition ${
+                className={`rounded-xl border p-4 flex flex-col justify-between gap-3 h-auto transition ${
                   isSelected
                     ? "border-[#0071E3] bg-[#F0F7FF]/40 ring-1 ring-[#0071E3]/20"
                     : "border-[#E5E7EB] bg-[#F9FAFB]/60 hover:border-[#D1D5DB]"
                 } ${lvlMeta.leftBarClassName}`}
               >
-                <div className="space-y-2.5">
+                <div className="space-y-3">
                   {/* Top Row: Category + Impact + Site + Date */}
                   <div className="flex flex-wrap items-center justify-between gap-1.5">
                     <div className="flex flex-wrap items-center gap-1.5">
@@ -377,7 +385,7 @@ export function PolicyBulletinsBoard({
                   {/* Bilingual Title + Source + Original Link */}
                   <div className="space-y-1">
                     <div className="flex items-start justify-between gap-2">
-                      <h3 className="text-[14.5px] font-semibold text-[#111827] leading-snug">
+                      <h3 className="text-[14.5px] font-semibold text-[#111827] leading-snug break-words">
                         {item.zhTitle || item.title}
                       </h3>
                       <a
@@ -391,7 +399,7 @@ export function PolicyBulletinsBoard({
                       </a>
                     </div>
                     {item.zhTitle && item.zhTitle !== item.title && (
-                      <p className="text-[11.5px] text-[#4B5563] leading-snug">
+                      <p className="text-[11.5px] text-[#4B5563] leading-snug break-words">
                         {item.title}
                       </p>
                     )}
@@ -400,17 +408,24 @@ export function PolicyBulletinsBoard({
                     </p>
                   </div>
 
-                  {/* Brief Summary */}
-                  {(item.zhSummary || item.summary) && (
-                    <p className="rounded-xl border border-[#E5E7EB] bg-white px-3 py-2 text-xs text-[#4B5563] leading-relaxed line-clamp-2">
-                      {item.zhSummary || item.summary}
-                    </p>
+                  {/* Full Original Chinese Summary (natural auto height, zero clipping) */}
+                  {summaryText && (
+                    <div className="rounded-xl border border-[#E5E7EB] bg-white px-3.5 py-2.5 h-auto">
+                      <p className="text-xs text-[#374151] leading-relaxed break-words whitespace-pre-line">
+                        <strong className="font-semibold text-[#111827]">
+                          原文总结：
+                        </strong>
+                        {summaryText}
+                      </p>
+                    </div>
                   )}
 
-                  {/* Demand Logic + Hot Keywords Matrix */}
-                  <div className="rounded-xl border border-[#E5E7EB] bg-white p-2.5">
-                    <p className="text-[11.5px] text-[#374151] leading-relaxed">
-                      <strong className="text-[#111827]">需求传导：</strong>
+                  {/* Demand Logic (full bilingual parenthetical, zero truncation) */}
+                  <div className="rounded-xl border border-[#E5E7EB] bg-white px-3.5 py-2.5 h-auto">
+                    <p className="text-[11.5px] text-[#374151] leading-relaxed break-words">
+                      <strong className="font-semibold text-[#111827]">
+                        需求传导：
+                      </strong>
                       {item.demandLogic}
                     </p>
                   </div>

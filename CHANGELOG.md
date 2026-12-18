@@ -2,6 +2,19 @@
 
 All notable changes to **欧跨 ERP（Amazon UK & DE 跨境自研系统）** are documented in this file.
 
+## [2026-12-19] 政策公报卡片排版重构、HTML 实体解码与双语需求传导升级
+
+### HTML 实体完整解码与正文抓取升级
+- **新增 `src/lib/html-entities.ts`**：提供通用 `decodeHtmlEntities(text)` 工具，完整解码所有十进制/十六进制数字实体（`&#8211;`、`&#8217;`、`&#x2013;` 等）与常用命名实体（`&amp;`、`&nbsp;`、`&ndash;`、德语变音符等），支持二次编码还原与标签清洗，同步接入 `policy-bulletins.ts`、`policy-bulletins-server.ts` 及 `blue-ocean-signals-server.ts`。
+- **升级 `src/lib/policy-bulletins-server.ts`**：存储键升级至 `POLICY_BULLETINS_STORE_V3`，RSS 解析按 `<content:encoded>` → `<content>` → `<summary>` → `<description>` 提取最完整正文（移除 160/260 字暴力截断）；对摘要 `< 120` 字符的条目按需轻量抓取原文 `<article>`/`<main>` 前 2000 字符（5 秒超时容错）；点击「立即刷新政策公报」完全绕过旧缓存重新生成。
+
+### 全文中文核心总结与无截断双语需求传导
+- **新增 `fullSummaryZh` 与 `titleEn` 字段**：在批量 Gemini 管道中同步产出 100–220 字完整中文原文总结（涵盖品牌/产品/法规、核心缺陷/要求、批次/时间/范围与官方建议）及完整英文标题翻译；未配置 AI Key 时自动降级展示完整解码中文译文，并通过免费德译英缓存通道补齐德国站英文标题。
+- **升级 `src/lib/policy-bulletins.ts`**：彻底移除「需求传导」括号内原文的 `.slice(0, 42)` / `.slice(0, 40)` 硬截断，统一展示为德国站 `（完整德文原文 ｜ EN: 完整英文翻译）` 与英国站 `（完整英文原文）`。
+
+### 前端政策卡片防截断与防遮挡修复
+- **升级 `src/components/PolicyBulletinsBoard.tsx`**：彻底移除「来源」下方原文总结块的 `line-clamp-2` 与裁切限制，改为自然撑开布局（`h-auto`、`leading-relaxed`、`break-words`、`whitespace-pre-line`），网格采用 `items-stretch` 确保原文总结块与需求传导块间距清晰、100% 完整展示无遮挡。
+
 ## [2026-12-18] Google 72h 热搜三层降噪过滤升级
 
 ### 确定性热搜降噪过滤器（L1 + L2）

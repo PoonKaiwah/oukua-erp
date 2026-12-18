@@ -1,6 +1,7 @@
 import { prisma } from "./prisma";
 import { fetchTextWithOptionalProxy } from "./proxy-fetch";
 import { translateBatchServer } from "./translate-server";
+import { decodeHtmlEntities } from "./html-entities";
 import type {
   BlueOceanSignalItem,
   BlueOceanSignalsResponse,
@@ -32,16 +33,7 @@ function formatDateTime(ms = Date.now()): string {
 }
 
 function decodeXml(raw: string): string {
-  return raw
-    .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1")
-    .replace(/&amp;/g, "&")
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;|&apos;/g, "'")
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">")
-    .replace(/<[^>]+>/g, " ")
-    .replace(/\s+/g, " ")
-    .trim();
+  return decodeHtmlEntities(raw);
 }
 
 function extractTag(block: string, tag: string): string {

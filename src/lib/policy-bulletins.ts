@@ -3,6 +3,8 @@
  * 覆盖：UK DESNZ / DEFRA / DBT / OPSS、德国 produktwarnung.eu / Stiftung Warentest (test.de) / vzbv / Tagesschau
  */
 
+import { decodeHtmlEntities } from "./html-entities";
+
 export type PolicyImpactCategory =
   | "RECALL_VACUUM"
   | "AUTHORITATIVE_TEST"
@@ -33,8 +35,11 @@ export interface RawPolicyDocument {
   sourceName: string;
   title: string;
   zhTitle: string;
+  titleEn?: string;
   summary: string;
   zhSummary: string;
+  fullSummaryZh?: string;
+  articleExcerpt?: string;
   url: string;
   publishedAtMs: number;
   publishedAtLabel: string; // YYYY-MM-DD HH:mm
@@ -66,6 +71,7 @@ export interface PolicyBulletinsResponse {
   msUntilNextAutoFetch: number;
   dataFreshness: "live" | "cache" | "empty";
   autoRefreshedNow: boolean;
+  aiSummarized?: boolean;
   counts: {
     total: number;
     ukCount: number;
@@ -221,7 +227,7 @@ function dedupeStrings(arr: string[], limit = 4): string[] {
 }
 
 function extractCleanTitleHint(title: string): string {
-  return title
+  return decodeHtmlEntities(title)
     .replace(
       /^(Product\s+(?:Safety\s+Report|Recall)|Rückruf|Warnung|Test|Stiftung Warentest)\s*[:：\-–—]\s*/i,
       ""
@@ -232,6 +238,30 @@ function extractCleanTitleHint(title: string): string {
     .split(/[,:–—|]/)[0]
     ?.trim()
     .slice(0, 42) || "";
+}
+
+/**
+ * 构造「需求传导」括号内完整双语内容（严格禁止字符截断）：
+ * - 德国站（DE）：（完整德文原文 ｜ EN: 完整英文翻译）
+ * - 英国站（UK）：（完整英文原文）
+ */
+export function buildDemandParenthetical(params: {
+  site: "UK" | "DE";
+  title: string;
+  titleEn?: string;
+}): string {
+  const cleanOriginal = decodeHtmlEntities(params.title).trim();
+  const cleanEn = decodeHtmlEntities(params.titleEn || "").trim();
+  if (!cleanOriginal) return "";
+
+  if (params.site === "DE") {
+    if (cleanEn && cleanEn.toLowerCase() !== cleanOriginal.toLowerCase()) {
+      return `（${cleanOriginal} ｜ EN: ${cleanEn}）`;
+    }
+    return `（${cleanOriginal}）`;
+  }
+
+  return `（${cleanOriginal}）`;
 }
 
 export function buildPolicyHotKeywords(params: {
@@ -379,8 +409,33 @@ const POLICY_MATCH_RULES: PolicyClassificationRule[] = [
 ];
 
 export function evaluatePolicyDocument(
-  doc: RawPolicyDocument
+  rawDoc: RawPolicyDocument
 ): PolicyBulletinCard | null {
+  const cleanTitle = decodeHtmlEntities(rawDoc.title);
+  const cleanZhTitle = decodeHtmlEntities(rawDoc.zhTitle || "");
+  const cleanTitleEn = decodeHtmlEntities(
+    rawDoc.titleEn || (rawDoc.site === "UK" ? cleanTitle : "")
+  );
+  const cleanSummary = decodeHtmlEntities(rawDoc.summary || "", {
+    preserveNewlines: true,
+  });
+  const cleanZhSummary = decodeHtmlEntities(rawDoc.zhSummary || "", {
+    preserveNewlines: true,
+  });
+  const cleanFullSummaryZh = decodeHtmlEntities(rawDoc.fullSummaryZh || "", {
+    preserveNewlines: true,
+  });
+
+  const doc: RawPolicyDocument = {
+    ...rawDoc,
+    title: cleanTitle,
+    zhTitle: cleanZhTitle,
+    titleEn: cleanTitleEn || undefined,
+    summary: cleanSummary,
+    zhSummary: cleanZhSummary,
+    fullSummaryZh: cleanFullSummaryZh || undefined,
+  };
+
   const haystack = `${doc.title} ${doc.summary}`.trim();
   if (!doc.title.trim()) return null;
 
@@ -391,17 +446,23 @@ export function evaluatePolicyDocument(
     return null;
   }
 
+  const parenthetical = buildDemandParenthetical({
+    site: doc.site,
+    title: doc.title,
+    titleEn: doc.titleEn,
+  });
+
   // 1. Official Recall Feeds (UK OPSS & DE produktwarnung.eu)
   if (doc.isOfficialRecallFeed) {
     const recallRule = POLICY_MATCH_RULES[0];
-    const cleanTitle = extractCleanTitleHint(doc.title) || doc.title.slice(0, 40);
+    const keywordHint = extractCleanTitleHint(doc.title) || doc.title;
     const hotKeywords = buildPolicyHotKeywords({
       title: doc.title,
       summary: doc.summary,
       site: doc.site,
       category: "RECALL_VACUUM",
-      fallbackUk: doc.site === "UK" ? cleanTitle : recallRule.ukKeywordHint,
-      fallbackDe: doc.site === "DE" ? cleanTitle : recallRule.deKeywordHint,
+      fallbackUk: doc.site === "UK" ? keywordHint : recallRule.ukKeywordHint,
+      fallbackDe: doc.site === "DE" ? keywordHint : recallRule.deKeywordHint,
       fallbackCn: recallRule.sourcingKeywordCn,
     });
     return {
@@ -412,10 +473,7 @@ export function evaluatePolicyDocument(
       impactBadge: POLICY_IMPACT_LEVEL_META.MANDATORY.badge,
       demandLogic: `${
         doc.site === "DE" ? "德国产品召回预警" : "英国 OPSS 官方安全通报"
-      }（${cleanTitle.slice(
-        0,
-        42
-      )}）。该类目因安全缺陷被清退一批低质竞品，可反向排查同类低分链接，以高合规升级款切入替代真空。`,
+      }${parenthetical}。该类目因安全缺陷被清退一批低质竞品，可反向排查同类低分链接，以高合规升级款切入替代真空。`,
       suggestedGoods: hotKeywords.sourcingKeywordsCn,
       sourcingKeywordCn:
         hotKeywords.sourcingKeywordsCn[0] || recallRule.sourcingKeywordCn,
@@ -431,14 +489,14 @@ export function evaluatePolicyDocument(
     if (NON_PHYSICAL_TEST_NOISE.test(haystack)) {
       return null;
     }
-    const cleanTitle = extractCleanTitleHint(doc.title) || doc.title.slice(0, 40);
+    const keywordHint = extractCleanTitleHint(doc.title) || doc.title;
     const hotKeywords = buildPolicyHotKeywords({
       title: doc.title,
       summary: doc.summary,
       site: "DE",
       category: "AUTHORITATIVE_TEST",
-      fallbackUk: cleanTitle,
-      fallbackDe: cleanTitle,
+      fallbackUk: keywordHint,
+      fallbackDe: keywordHint,
       fallbackCn: "德国测评同款升级配件",
     });
     return {
@@ -447,15 +505,12 @@ export function evaluatePolicyDocument(
       categoryLabel: POLICY_CATEGORY_META.AUTHORITATIVE_TEST.label,
       impactLevel: "INCENTIVE",
       impactBadge: "权威测评带货 · 德亚搜索升温",
-      demandLogic: `德国最权威消费测评机构 Stiftung Warentest 发布品类实测（${cleanTitle.slice(
-        0,
-        40
-      )}）。德国买家极度信赖 test.de 结论，上榜品类及对应替换耗材/保护配件常在德亚迅速起量。`,
+      demandLogic: `德国最权威消费测评机构 Stiftung Warentest 发布品类实测${parenthetical}。德国买家极度信赖 test.de 结论，上榜品类及对应替换耗材/保护配件常在德亚迅速起量。`,
       suggestedGoods: hotKeywords.sourcingKeywordsCn,
       sourcingKeywordCn:
         hotKeywords.sourcingKeywordsCn[0] || "德国测评品类配套耗材",
-      ukKeywordHint: hotKeywords.ukKeywords[0] || cleanTitle,
-      deKeywordHint: hotKeywords.deKeywords[0] || cleanTitle,
+      ukKeywordHint: hotKeywords.ukKeywords[0] || keywordHint,
+      deKeywordHint: hotKeywords.deKeywords[0] || keywordHint,
       hotKeywords,
       relevanceScore: 92,
     };
@@ -485,13 +540,15 @@ export function evaluatePolicyDocument(
         fallbackDe: rule.deKeywordHint,
         fallbackCn: rule.sourcingKeywordCn,
       });
+      const prefix =
+        doc.site === "DE" ? "德国官方/消费新规" : "英国官方政策动向";
       return {
         ...doc,
         category: rule.category,
         categoryLabel: catMeta.label,
         impactLevel: rule.impactLevel,
         impactBadge: lvlMeta.badge,
-        demandLogic: rule.demandLogic,
+        demandLogic: `${prefix}${parenthetical}。${rule.demandLogic}`,
         suggestedGoods:
           hotKeywords.sourcingKeywordsCn.length > 0
             ? hotKeywords.sourcingKeywordsCn
@@ -524,8 +581,7 @@ export function evaluatePolicyDocument(
       categoryLabel: POLICY_CATEGORY_META.TAX_SUBSIDY.label,
       impactLevel: "WATCH",
       impactBadge: POLICY_IMPACT_LEVEL_META.WATCH.badge,
-      demandLogic:
-        "德国联邦消费者中心（vzbv）发布的消费权益与行业动态，反映德国民众在能源、健康、出行与数字生活上的最新消费诉求。",
+      demandLogic: `德国联邦消费者中心（vzbv）发布消费动态${parenthetical}。反映德国民众在能源、健康、出行与数字生活上的最新消费诉求。`,
       suggestedGoods: hotKeywords.sourcingKeywordsCn,
       sourcingKeywordCn:
         hotKeywords.sourcingKeywordsCn[0] || fallbackRule.sourcingKeywordCn,
