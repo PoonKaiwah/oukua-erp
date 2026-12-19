@@ -680,7 +680,9 @@ export function BlockOffSite({
 
       const engineLabel =
         data.engine === "local_scraper"
-          ? "本地开源服务 · 过去 5 年谷歌趋势"
+          ? "本地 8002 免费服务 · 过去 5 年谷歌趋势"
+          : data.engine === "direct_google_trends"
+          ? "内置免 Key 直连 · 过去 5 年谷歌趋势"
           : "过去 5 年趋势抓取";
       applyDataset(data.dataset as TrendDataset, engineLabel);
     } catch {

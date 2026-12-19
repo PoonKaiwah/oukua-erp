@@ -2,6 +2,15 @@
 
 All notable changes to **欧跨 ERP（Amazon UK & DE 跨境自研系统）** are documented in this file.
 
+## [2026-12-19] 修复长尾关键词导致 Google 5 年趋势与北美（US）直连兜底误报断连
+
+### 长尾词渐进式核心词根提炼 + 本地代理自动探测 + 零量词与断连精准解耦
+- **新增 `src/lib/trends-query-utils.ts`**：针对区块 A 常见的 5–8 词 Amazon Listing 长尾词（Google Trends 官方对过长修饰词直接返回 0 数据点 `timelineData: []`，此前被误判为接口未连通），内置英/德双语尺寸、车型适配与修饰词过滤词表，自动生成最多 5 级渐进候选词梯队（精简原词 → 3 词核心词根 → 2 词主干词 → 2 词品类名词组合 → 核心产品主名词）。
+- **升级 `src/lib/trends-direct-server.ts`、`scrapers/google-scraper/server.mjs`、`src/lib/local-scrapers.ts`**：
+  - 在 `8002` 本地微服务与 Next.js 内置免 Key 直连通道中同步接入渐进式核心词根回退机制，并自动探测本机常见代理端口（`127.0.0.1:7890` / `7897`）作为兜底。
+  - 返回结构新增 `matchedQuery` 与 `reachable` 标记，严格区分「网络/代理未连通」与「Google Trends 已连通但词条本身零搜索量」。
+- **升级 `src/app/api/offsite-trends/route.ts` 与 `src/components/BlockOffSite.tsx`**：当通过长尾提炼命中趋势曲线时，图表图例与状态栏自动透明标注 `UK · <核心词根>（长尾提炼）` / `DE · <核心词根>（长尾提炼）`，北美 `US_CHECK` 同步展示提炼后的核心词根与通道来源。
+
 ## [2026-12-19] 选品工作台开源补采扩容、趋势直连兜底、悬浮防遮挡与品牌垄断度去误判
 
 ### 开源补采升级 30 / 60 / 100 条串行翻页 + 部分落库 + UK 202 兜底

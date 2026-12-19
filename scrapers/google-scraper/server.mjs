@@ -128,11 +128,79 @@ function stripGoogleJsonPrefix(raw) {
   return String(raw || "").replace(/^\)\]\}'\s*,?\s*/, "").trim();
 }
 
-async function fetchGoogleTrendsSeries(keyword, geo, timeframe) {
-  const hl = geo === "DE" ? "de-DE" : "en-GB";
-  const lang = geo === "DE" ? "de-DE,de;q=0.9" : "en-GB,en;q=0.9";
+const EN_STOP = new Set([
+  "foldable","folding","collapsible","portable","adjustable","reusable","washable",
+  "waterproof","weatherproof","windproof","dustproof","heavy","duty","upgraded","upgrade",
+  "premium","universal","multifunctional","multi","large","small","medium","mini","compact",
+  "extra","xxl","xl","double","dual","single","pack","set","pcs","pieces","piece","pair","kit",
+  "for","with","without","and","or","the","in","on","to","of","no","drill","free","easy","fast",
+  "quick","new","best","pro","plus","max","suv","hatchback","sedan","saloon","truck","van","most",
+  "cars","vehicles","indoor","outdoor","home","kitchen","household",
+]);
+
+const DE_STOP = new Set([
+  "faltbar","faltbare","faltbarer","faltbares","klappbar","tragbar","tragbare","verstellbar",
+  "wiederverwendbar","waschbar","wasserdicht","wetterfest","winddicht","universell","universelle",
+  "universal","groß","gross","große","grosse","klein","kleine","mini","kompakt","doppelt","doppel",
+  "set","stück","stueck","er","pack","paket","für","fuer","mit","ohne","und","oder","der","die",
+  "das","den","dem","des","ein","eine","bohren","selbstklebend","einfach","schnell","neu","neue",
+  "premium","profi","plus","meisten","alle","autos","pkw","suv","lkw","uv",
+]);
+
+function buildQueryCandidates(rawKeyword, geo) {
+  const cleaned = String(rawKeyword || "")
+    .replace(/[()[\]【】"'“”„”/+|,:;]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!cleaned) return [];
+  const allTokens = cleaned
+    .split(" ")
+    .map((t) => t.trim())
+    .filter(
+      (t) =>
+        t.length >= 2 &&
+        !/^\d+(?:[.,x×*]\d+)?(?:cm|mm|m|kg|g|ml|l|oz|lb|inch|in|w|v|mah|pcs|er)?$/i.test(t)
+    );
+  if (allTokens.length === 0) return [cleaned];
+
+  const seen = new Set();
+  const out = [];
+  const push = (s) => {
+    const p = s.replace(/\s+/g, " ").trim();
+    if (!p || p.length < 2) return;
+    const k = p.toLowerCase();
+    if (seen.has(k)) return;
+    seen.add(k);
+    out.push(p);
+  };
+
+  if (allTokens.length <= 3) push(allTokens.join(" "));
+  const stop = geo === "DE" ? DE_STOP : EN_STOP;
+  const core = allTokens.filter((t) => !stop.has(t.toLowerCase()));
+  const eff = core.length >= 2 ? core : allTokens;
+
+  if (eff.length >= 3) push(eff.slice(0, 3).join(" "));
+  if (allTokens.length === 4) push(allTokens.join(" "));
+  if (eff.length >= 2) push(eff.slice(0, 2).join(" "));
+  if (eff.length >= 3) {
+    push(`${eff[0]} ${eff[eff.length - 1]}`);
+    push(eff.slice(1, 3).join(" "));
+  }
+  const longest = [...eff].filter((t) => t.length >= 4).sort((a, b) => b.length - a.length)[0];
+  if (longest) push(longest);
+  return out.slice(0, 5);
+}
+
+async function fetchSingleTrendsCandidate(query, geo, timeframe) {
+  const hl = geo === "DE" ? "de-DE" : geo === "US" ? "en-US" : "en-GB";
+  const lang =
+    geo === "DE"
+      ? "de-DE,de;q=0.9"
+      : geo === "US"
+      ? "en-US,en;q=0.9"
+      : "en-GB,en;q=0.9";
   const reqPayload = JSON.stringify({
-    comparisonItem: [{ keyword, geo, time: timeframe || "today 5-y" }],
+    comparisonItem: [{ keyword: query, geo, time: timeframe || "today 5-y" }],
     category: 0,
     property: "",
   });
@@ -158,7 +226,7 @@ async function fetchGoogleTrendsSeries(keyword, geo, timeframe) {
 
   if (exploreRes.status !== 200) {
     return {
-      ok: false,
+      httpOk: false,
       error: `google_trends_explore_http_${exploreRes.status}`,
       timeline_data: [],
     };
@@ -171,7 +239,7 @@ async function fetchGoogleTrendsSeries(keyword, geo, timeframe) {
     widgets.find((w) => String(w?.type || "").toUpperCase().includes("FE_LINE_CHART"));
 
   if (!timeWidget?.token || !timeWidget?.request) {
-    return { ok: false, error: "no_timeseries_widget", timeline_data: [] };
+    return { httpOk: true, error: "no_timeseries_widget", timeline_data: [] };
   }
 
   const multilineUrl = `https://trends.google.com/trends/api/widgetdata/multiline?hl=${hl}&tz=0&req=${encodeURIComponent(
@@ -186,7 +254,7 @@ async function fetchGoogleTrendsSeries(keyword, geo, timeframe) {
 
   if (lineRes.status !== 200) {
     return {
-      ok: false,
+      httpOk: false,
       error: `google_trends_multiline_http_${lineRes.status}`,
       timeline_data: [],
     };
@@ -213,12 +281,39 @@ async function fetchGoogleTrendsSeries(keyword, geo, timeframe) {
     }
   }
 
+  return { httpOk: true, timeline_data };
+}
+
+async function fetchGoogleTrendsSeries(keyword, geo, timeframe) {
+  const candidates = buildQueryCandidates(keyword, geo);
+  let lastError = "zero_search_volume";
+
+  for (const candidate of candidates) {
+    const r = await fetchSingleTrendsCandidate(candidate, geo, timeframe);
+    if (!r.httpOk) {
+      lastError = r.error || "http_failed";
+      break;
+    }
+    if (r.timeline_data.length >= 3) {
+      return {
+        ok: true,
+        keyword,
+        matched_query: candidate,
+        geo,
+        timeframe: timeframe || "today 5-y",
+        timeline_data: r.timeline_data,
+      };
+    }
+  }
+
   return {
-    ok: timeline_data.length > 0,
+    ok: false,
     keyword,
+    matched_query: candidates[0] || keyword,
     geo,
     timeframe: timeframe || "today 5-y",
-    timeline_data,
+    error: lastError,
+    timeline_data: [],
   };
 }
 

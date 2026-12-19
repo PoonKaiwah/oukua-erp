@@ -299,12 +299,20 @@ if [ -f "$PROJECT_DIR/prisma/schema.prisma" ] && [ ! -f "$PROJECT_DIR/prisma/dev
   npx prisma db push --skip-generate >/dev/null 2>&1 || npx prisma db push
 fi
 
-# 优先使用已构建的生产模式（更快更省内存），否则自动使用开发模式
+# 优先使用已构建的生产模式（更快更省内存）；若检测到 src/ 代码有更新则自动增量重新构建，否则自动降级开发模式
 START_CMD="dev"
 MODE_LABEL="开发模式 (npm run dev)"
 if [ -f "$PROJECT_DIR/.next/BUILD_ID" ]; then
-  START_CMD="start"
-  MODE_LABEL="极速生产模式 (npm run start)"
+  if [ -n "$(find "$PROJECT_DIR/src" -type f -newer "$PROJECT_DIR/.next/BUILD_ID" -print -quit 2>/dev/null)" ]; then
+    echo "🔨 检测到前端/后端源码已更新，正在自动同步生产构建（npm run build）..."
+    if npm run build; then
+      START_CMD="start"
+      MODE_LABEL="极速生产模式 (npm run start)"
+    fi
+  else
+    START_CMD="start"
+    MODE_LABEL="极速生产模式 (npm run start)"
+  fi
 fi
 
 echo "🚀 正在启动欧跨 ERP · $MODE_LABEL"

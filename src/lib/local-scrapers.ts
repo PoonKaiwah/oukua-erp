@@ -326,11 +326,13 @@ export async function fetchLocalGoogleTrends(params: {
   date?: string;
 }): Promise<{
   ok: boolean;
+  reachable?: boolean;
+  matchedQuery?: string;
   points: Array<{ date: string; value: number }>;
   error?: string;
 }> {
   const cfg = await getLocalScrapersConfig();
-  if (!cfg.enabled) return { ok: false, points: [], error: "local_disabled" };
+  if (!cfg.enabled) return { ok: false, reachable: false, points: [], error: "local_disabled" };
 
   const qs = new URLSearchParams({
     q: params.keyword,
@@ -345,10 +347,14 @@ export async function fetchLocalGoogleTrends(params: {
     { timeoutMs: LOCAL_SCRAPER_TIMEOUT_MS }
   );
   if (!res.ok || !res.data) {
-    return { ok: false, points: [], error: res.error };
+    return { ok: false, reachable: false, points: [], error: res.error };
   }
 
   const raw = res.data as Record<string, unknown> | unknown[];
+  const matchedQuery =
+    !Array.isArray(raw) && typeof (raw as Record<string, unknown>).matched_query === "string"
+      ? String((raw as Record<string, unknown>).matched_query)
+      : params.keyword;
   const arr = Array.isArray(raw)
     ? raw
     : Array.isArray((raw as Record<string, unknown>).timeline_data)
@@ -385,7 +391,7 @@ export async function fetchLocalGoogleTrends(params: {
     }
   }
 
-  return { ok: points.length >= 3, points };
+  return { ok: points.length >= 3, reachable: true, matchedQuery, points };
 }
 
 /**

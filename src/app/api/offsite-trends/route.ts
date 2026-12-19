@@ -199,28 +199,37 @@ export async function POST(request: NextRequest) {
       }
 
       // Channel 1: Zero-cost Local Google Scraper (localhost:8002)
-      let usSeries = await fetchLocalGoogleTrends({
+      let usPoints = [] as Array<{ date: string; value: number }>;
+      let usMatchedQuery = usKeyword;
+      let usReachable = false;
+      let usEngine: "local_scraper" | "direct_google_trends" = "local_scraper";
+
+      const localUs = await fetchLocalGoogleTrends({
         keyword: usKeyword,
         geo: "US",
         date: timeframe,
       });
-      let usEngine: "local_scraper" | "direct_google_trends" = "local_scraper";
-
-      // Channel 2: Built-in Zero-Key Direct Google Trends Fallback (when 8002 is offline/timeout)
-      if (!usSeries.ok || usSeries.points.length < 3) {
+      if (localUs.reachable) usReachable = true;
+      if (localUs.ok && localUs.points.length >= 3) {
+        usPoints = localUs.points;
+        usMatchedQuery = localUs.matchedQuery || usKeyword;
+      } else {
+        // Channel 2: Built-in Zero-Key Direct Google Trends Fallback
         const directUs = await fetchDirectGoogleTrends({
           keyword: usKeyword,
           geo: "US",
           date: timeframe,
         });
+        if (directUs.reachable) usReachable = true;
         if (directUs.ok && directUs.points.length >= 3) {
-          usSeries = directUs;
+          usPoints = directUs.points;
+          usMatchedQuery = directUs.matchedQuery || usKeyword;
           usEngine = "direct_google_trends";
         }
       }
 
-      if (usSeries.ok && usSeries.points.length >= 3) {
-        const pts: TrendPoint[] = usSeries.points.map((p) => ({
+      if (usPoints.length >= 3) {
+        const pts: TrendPoint[] = usPoints.map((p) => ({
           date: p.date,
           value: p.value,
         }));
@@ -231,13 +240,18 @@ export async function POST(request: NextRequest) {
           analysis.detectedStatus === "RISING" ||
           analysis.fiveYearClass === "EVERGREEN_RESILIENT" ||
           analysis.fiveYearClass === "CONFIRMED_SEASONAL";
+        const distilledNote =
+          usMatchedQuery.toLowerCase() !== usKeyword.toLowerCase()
+            ? ` · 核心词根「${usMatchedQuery}」`
+            : "";
         return NextResponse.json({
           ok: true,
           engine: usEngine,
+          matchedQuery: usMatchedQuery,
           validated,
           summary: `北美 US 5年校验（${
             usEngine === "local_scraper" ? "本地 8002 免费引擎" : "内置直连免费兜底"
-          }）：均值 ${analysis.overallAvg} / 近期 ${analysis.recentAvg}，判定「${
+          }${distilledNote}）：均值 ${analysis.overallAvg} / 近期 ${analysis.recentAvg}，判定「${
             analysis.fiveYearBadge || analysis.detectedStatus
           }」${validated ? "，具备北美先行验证需求基础" : "，北美需求偏弱"}。`,
           analysis,
@@ -247,8 +261,9 @@ export async function POST(request: NextRequest) {
       return NextResponse.json(
         {
           ok: false,
-          error:
-            "未能获取北美 US 5 年趋势（本地 8002 服务与内置直连均未返回数据）。请检查本地网络代理连通性，或直接手动勾选「北美已验证热销」。",
+          error: usReachable
+            ? `Google Trends 中暂未收录「${usKeyword}」的北美搜索趋势，请尝试简化英国核心词为 2–3 个主品类词（如 car sunshade），或直接手动勾选「北美已验证热销」。`
+            : "未能连接 Google Trends（请检查本地网络代理是否正常开启），或直接手动勾选「北美已验证热销」。",
         },
         { status: 422 }
       );
@@ -268,20 +283,35 @@ export async function POST(request: NextRequest) {
     }
 
     // Channel 1 (Priority): Zero-cost Local Open-Source Google Scraper (localhost:8002)
-    let [ukPointsRes, dePointsRes] = await Promise.all([
+    const [localUk, localDe] = await Promise.all([
       ukKeyword
         ? fetchLocalGoogleTrends({ keyword: ukKeyword, geo: "GB", date: timeframe })
-        : Promise.resolve({ ok: false, points: [] as Array<{ date: string; value: number }> }),
+        : Promise.resolve({
+            ok: false,
+            reachable: false,
+            matchedQuery: "",
+            points: [] as Array<{ date: string; value: number }>,
+          }),
       deKeyword
         ? fetchLocalGoogleTrends({ keyword: deKeyword, geo: "DE", date: timeframe })
-        : Promise.resolve({ ok: false, points: [] as Array<{ date: string; value: number }> }),
+        : Promise.resolve({
+            ok: false,
+            reachable: false,
+            matchedQuery: "",
+            points: [] as Array<{ date: string; value: number }>,
+          }),
     ]);
 
+    let ukFinalPoints = localUk.points;
+    let deFinalPoints = localDe.points;
+    let ukMatched = localUk.matchedQuery || ukKeyword;
+    let deMatched = localDe.matchedQuery || deKeyword;
+    let anyReachable = Boolean(localUk.reachable || localDe.reachable);
     let usedDirectFallback = false;
 
-    // Channel 2 (Seamless Zero-Key Built-in Direct Fallback): fill any missing site when 8002 is offline/timeout
-    const needDirectUk = Boolean(ukKeyword && ukPointsRes.points.length < 3);
-    const needDirectDe = Boolean(deKeyword && dePointsRes.points.length < 3);
+    // Channel 2 (Seamless Zero-Key Built-in Direct Fallback): fill any missing site when 8002 is offline/timeout/empty
+    const needDirectUk = Boolean(ukKeyword && ukFinalPoints.length < 3);
+    const needDirectDe = Boolean(deKeyword && deFinalPoints.length < 3);
     if (needDirectUk || needDirectDe) {
       const [directUk, directDe] = await Promise.all([
         needDirectUk
@@ -291,18 +321,26 @@ export async function POST(request: NextRequest) {
           ? fetchDirectGoogleTrends({ keyword: deKeyword, geo: "DE", date: timeframe })
           : Promise.resolve(null),
       ]);
-      if (directUk && directUk.points.length >= 3) {
-        ukPointsRes = directUk;
-        usedDirectFallback = true;
+      if (directUk) {
+        if (directUk.reachable) anyReachable = true;
+        if (directUk.points.length >= 3) {
+          ukFinalPoints = directUk.points;
+          ukMatched = directUk.matchedQuery || ukKeyword;
+          usedDirectFallback = true;
+        }
       }
-      if (directDe && directDe.points.length >= 3) {
-        dePointsRes = directDe;
-        usedDirectFallback = true;
+      if (directDe) {
+        if (directDe.reachable) anyReachable = true;
+        if (directDe.points.length >= 3) {
+          deFinalPoints = directDe.points;
+          deMatched = directDe.matchedQuery || deKeyword;
+          usedDirectFallback = true;
+        }
       }
     }
 
-    if (ukPointsRes.points.length >= 3 || dePointsRes.points.length >= 3) {
-      const points = mergeUkDeSeries(ukPointsRes.points, dePointsRes.points);
+    if (ukFinalPoints.length >= 3 || deFinalPoints.length >= 3) {
+      const points = mergeUkDeSeries(ukFinalPoints, deFinalPoints);
       const analysis = analyzeTrendSeries(points);
       const inferredSeason = inferSeasonality({
         trendPoints: points,
@@ -310,12 +348,23 @@ export async function POST(request: NextRequest) {
         deKeyword,
       });
 
+      const ukLabel = ukKeyword
+        ? ukMatched.toLowerCase() !== ukKeyword.toLowerCase()
+          ? `UK · ${ukMatched}（长尾提炼）`
+          : `UK · ${ukKeyword}`
+        : "";
+      const deLabel = deKeyword
+        ? deMatched.toLowerCase() !== deKeyword.toLowerCase()
+          ? `DE · ${deMatched}（长尾提炼）`
+          : `DE · ${deKeyword}`
+        : "";
+
       const dataset: TrendDataset = {
         source: "local_scraper",
         timeframe,
         seriesLabels: {
-          primary: ukKeyword ? `UK · ${ukKeyword}` : `DE · ${deKeyword}`,
-          ...(ukKeyword && deKeyword ? { secondary: `DE · ${deKeyword}` } : {}),
+          primary: ukLabel || deLabel,
+          ...(ukLabel && deLabel ? { secondary: deLabel } : {}),
         },
         fetchedAt: new Date().toISOString(),
         points,
@@ -326,6 +375,10 @@ export async function POST(request: NextRequest) {
         configured: true,
         engine: usedDirectFallback ? "direct_google_trends" : "local_scraper",
         fromCache: false,
+        matchedQueries: {
+          uk: ukKeyword ? ukMatched : undefined,
+          de: deKeyword ? deMatched : undefined,
+        },
         notice: `已通过${
           usedDirectFallback
             ? "内置免 Key 直连 Google Trends 通道"
@@ -338,7 +391,7 @@ export async function POST(request: NextRequest) {
       });
     }
 
-    // Both 8002 and built-in direct fallback failed -> optional SerpApi or guide user to check proxy / upload official CSV
+    // Both 8002 and built-in direct fallback returned 0 points -> optional SerpApi or accurate guidance
     const dbSetting = await prisma.appSetting.findUnique({
       where: { key: "SERPAPI_KEY" },
     });
@@ -346,10 +399,20 @@ export async function POST(request: NextRequest) {
       dbSetting?.value?.trim() || process.env.SERPAPI_KEY?.trim() || "";
 
     if (!serpApiKey) {
+      if (anyReachable) {
+        return NextResponse.json(
+          {
+            configured: true,
+            error:
+              "Google Trends 已连通，但当前英德关键词过于生僻暂无 5 年统计样本。请尝试将核心词精简为 2–3 个通用商品词后重试，或导入官方 CSV。",
+          },
+          { status: 422 }
+        );
+      }
       return NextResponse.json({
         configured: false,
         message:
-          "未能连通本地 8002 服务与内置 Google Trends 直连通道。请检查本地网络代理设置是否正常，或直接点击「导入谷歌趋势 CSV」上传官方 5 年曲线文件（0 成本）。",
+          "未能连通 Google Trends（请检查本地网络代理是否已开启），或直接点击「导入谷歌趋势 CSV」上传官方 5 年曲线文件（0 成本）。",
       });
     }
 
