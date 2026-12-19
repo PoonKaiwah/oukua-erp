@@ -66,7 +66,10 @@ export async function POST(request: NextRequest) {
     }
 
     const serializedResearch = serializeResearch(research);
-    if (serializedResearch.evaluation.grade === "PENDING_COMPETITORS") {
+    if (
+      serializedResearch.evaluation.quantDecision.overallVerdict === "PENDING" ||
+      serializedResearch.evaluation.onsite.sampleCount === 0
+    ) {
       return NextResponse.json(
         { error: "请先在区块 B 录入或导入至少 1 条竞品样本后再确认立项。" },
         { status: 400 }

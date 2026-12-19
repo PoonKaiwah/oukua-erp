@@ -9,46 +9,78 @@ import {
   type ResearchStatus,
   type TargetSite,
 } from "@/lib/evaluation";
+import type { QuantVerdict } from "@/lib/quant-decision-engine";
 
+export const QUANT_VERDICT_BADGE_META: Record<
+  QuantVerdict,
+  { label: string; shortLabel: string; className: string; dotClass: string }
+> = {
+  GO: {
+    label: "建议立项",
+    shortLabel: "建议立项",
+    className: "bg-emerald-50/90 text-emerald-700 border-emerald-200/80",
+    dotClass: "bg-emerald-500",
+  },
+  CONDITIONAL: {
+    label: "条件立项",
+    shortLabel: "条件立项",
+    className: "bg-amber-50/90 text-amber-800 border-amber-200/80",
+    dotClass: "bg-amber-500",
+  },
+  REJECT: {
+    label: "门禁拦截",
+    shortLabel: "门禁拦截",
+    className: "bg-red-50/90 text-red-700 border-red-200/80",
+    dotClass: "bg-red-500",
+  },
+  PENDING: {
+    label: "待补样本",
+    shortLabel: "待补样本",
+    className: "bg-[#F1F5F9] text-[#475569] border-[#CBD5E1]/90",
+    dotClass: "bg-[#94A3B8]",
+  },
+};
+
+export function QuantVerdictBadge({
+  verdict,
+  size = "sm",
+}: {
+  verdict: QuantVerdict;
+  size?: "sm" | "lg";
+}) {
+  const meta = QUANT_VERDICT_BADGE_META[verdict] ?? QUANT_VERDICT_BADGE_META.PENDING;
+  return (
+    <span
+      className={`inline-flex items-center gap-1.5 rounded-full border font-medium tabular-nums ${
+        meta.className
+      } ${size === "lg" ? "px-3 py-1 text-xs" : "px-2.5 py-0.5 text-[11px]"}`}
+    >
+      <span className={`h-1.5 w-1.5 rounded-full ${meta.dotClass}`} />
+      <span>{meta.label}</span>
+    </span>
+  );
+}
+
+/**
+ * Legacy-compatible adapter: renders unified Quantitative Verdict badge instead of S/A/C or 100-point score.
+ */
 export function GradeBadge({
   grade,
-  score,
   size = "sm",
 }: {
   grade: EvaluationGrade;
   score?: number;
   size?: "sm" | "lg";
 }) {
-  const styles: Record<EvaluationGrade, string> = {
-    S: "bg-emerald-50/80 text-emerald-700 border-emerald-200/80",
-    A: "bg-[#F0F7FF] text-[#0071E3] border-[#BFDBFE]/80",
-    C: "bg-amber-50/80 text-amber-800 border-amber-200/80",
-    VETO: "bg-red-50/80 text-red-700 border-red-200/80",
-    PENDING_COMPETITORS:
-      "bg-[#F1F5F9] text-[#475569] border-[#CBD5E1]/90",
-  };
-
-  const labels: Record<EvaluationGrade, string> = {
-    S: "S级",
-    A: "A级",
-    C: "C级",
-    VETO: "淘汰 - Veto",
-    PENDING_COMPETITORS: "待补充竞品",
-  };
-
-  const showScore =
-    typeof score === "number" && grade !== "PENDING_COMPETITORS";
-
-  return (
-    <span
-      className={`inline-flex items-center gap-1 rounded-full border font-medium tabular-nums ${
-        styles[grade]
-      } ${size === "lg" ? "px-3 py-1 text-xs" : "px-2.5 py-0.5 text-xs"}`}
-    >
-      <span>{labels[grade]}</span>
-      {showScore && <span className="opacity-75">· {score}分</span>}
-    </span>
-  );
+  const verdict: QuantVerdict =
+    grade === "S"
+      ? "GO"
+      : grade === "A"
+      ? "CONDITIONAL"
+      : grade === "PENDING_COMPETITORS"
+      ? "PENDING"
+      : "REJECT";
+  return <QuantVerdictBadge verdict={verdict} size={size} />;
 }
 
 export function StatusBadge({ status }: { status: ResearchStatus }) {

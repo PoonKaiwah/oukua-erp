@@ -41,7 +41,11 @@ import {
   type SerializedProduct,
 } from "@/lib/product-types";
 import { build1688SearchUrl } from "@/lib/sourcing";
-import { ProductThumbnail } from "./Badges";
+import {
+  ProductThumbnail,
+  QUANT_VERDICT_BADGE_META,
+  QuantVerdictBadge,
+} from "./Badges";
 import { CustomSelect } from "./CustomSelect";
 import { NumberInput } from "./NumberInput";
 import {
@@ -1727,30 +1731,134 @@ export function ProductDetailDrawer({
           {activeTab === "selection" && (
             <div className="space-y-5">
               {product.selection ? (
-                <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-gray-200 bg-[#F9FAFB] p-4">
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-2 text-xs font-semibold text-[#111827]">
-                      <Compass className="h-4 w-4 text-[#0071E3]" />
-                      <span>来源选品课题溯源</span>
-                      <span className="rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10.5px] font-medium text-emerald-700 tabular-nums">
-                        {product.selection.grade}级 · {product.selection.totalScore} 分
-                      </span>
+                <div className="rounded-2xl border border-gray-200 bg-[#F9FAFB] p-4 space-y-3.5">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2 text-xs font-semibold text-[#111827]">
+                        <Compass className="h-4 w-4 text-[#0071E3]" />
+                        <span>来源选品量化立项摘要</span>
+                        {product.selection.quantDecision && (
+                          <>
+                            <QuantVerdictBadge
+                              verdict={product.selection.quantDecision.verdict}
+                            />
+                            <span className="inline-flex items-center rounded-md border border-[#E5E7EB] bg-white px-2 py-0.5 text-[10.5px] font-medium text-[#374151]">
+                              {product.selection.quantDecision.strategyTrack ===
+                              "AIR_FAST_TRACK"
+                                ? "✈️ 空运快反轨道"
+                                : "🚢 海运长线轨道"}
+                            </span>
+                          </>
+                        )}
+                      </div>
+                      <p className="mt-1 truncate text-xs text-[#4B5563]">
+                        {product.selection.name}
+                      </p>
+                      {product.selection.quantDecision?.strategyBadge && (
+                        <p className="mt-0.5 text-[11px] text-[#6B7280]">
+                          {product.selection.quantDecision.strategyBadge}
+                        </p>
+                      )}
                     </div>
-                    <p className="mt-1 truncate text-xs text-[#4B5563]">
-                      {product.selection.name}
-                    </p>
+                    <Link
+                      href={`/research/${product.selection.id}`}
+                      className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-gray-200 bg-white px-3.5 py-2 text-xs font-medium text-[#111827] hover:bg-[#F3F4F6] transition"
+                    >
+                      <span>查看原量化立项书</span>
+                      <ExternalLink className="h-3.5 w-3.5" />
+                    </Link>
                   </div>
-                  <Link
-                    href={`/research/${product.selection.id}`}
-                    className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-gray-200 bg-white px-3.5 py-2 text-xs font-medium text-[#111827] hover:bg-[#F3F4F6] transition"
-                  >
-                    <span>查看原选品报告</span>
-                    <ExternalLink className="h-3.5 w-3.5" />
-                  </Link>
+
+                  {product.selection.quantDecision && (
+                    <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4 tabular-nums">
+                      <div className="rounded-xl border border-[#E5E7EB] bg-white px-3 py-2">
+                        <div className="text-[10.5px] text-[#6B7280]">
+                          英德独立结论
+                        </div>
+                        <div className="mt-1 flex items-center gap-1.5 text-xs font-semibold text-[#111827]">
+                          <span>
+                            UK{" "}
+                            {
+                              QUANT_VERDICT_BADGE_META[
+                                product.selection.quantDecision.ukVerdict
+                              ].shortLabel
+                            }
+                          </span>
+                          <span className="text-[#D1D5DB]">/</span>
+                          <span>
+                            DE{" "}
+                            {
+                              QUANT_VERDICT_BADGE_META[
+                                product.selection.quantDecision.deVerdict
+                              ].shortLabel
+                            }
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="rounded-xl border border-[#E5E7EB] bg-white px-3 py-2">
+                        <div className="text-[10.5px] text-[#6B7280]">
+                          蒙特卡洛胜率 P(&gt;0)
+                        </div>
+                        <div
+                          className={`mt-1 text-sm font-bold ${
+                            product.selection.quantDecision.profitProbabilityPct >=
+                            80
+                              ? "text-emerald-700"
+                              : product.selection.quantDecision
+                                  .profitProbabilityPct < 70
+                              ? "text-red-600"
+                              : "text-amber-700"
+                          }`}
+                        >
+                          {product.selection.quantDecision.profitProbabilityPct.toFixed(
+                            0
+                          )}
+                          %
+                        </div>
+                      </div>
+
+                      <div className="rounded-xl border border-[#E5E7EB] bg-white px-3 py-2">
+                        <div className="text-[10.5px] text-[#6B7280]">
+                          年化 ROIC / 峰值资金
+                        </div>
+                        <div className="mt-1 text-xs font-semibold text-[#111827]">
+                          {product.selection.quantDecision.annualizedRoicPct.toFixed(
+                            0
+                          )}
+                          % · ¥
+                          {Math.round(
+                            product.selection.quantDecision.peakCashTroughRmb
+                          ).toLocaleString()}
+                        </div>
+                      </div>
+
+                      <div className="rounded-xl border border-[#E5E7EB] bg-white px-3 py-2">
+                        <div className="text-[10.5px] text-[#6B7280]">
+                          锚点净利率 / 置信度
+                        </div>
+                        <div className="mt-1 text-xs font-semibold text-[#111827]">
+                          {product.selection.quantDecision.marginAtAnchorPct !==
+                          null
+                            ? `${product.selection.quantDecision.marginAtAnchorPct.toFixed(
+                                1
+                              )}%`
+                            : "--"}{" "}
+                          ·{" "}
+                          {product.selection.quantDecision.dataConfidencePct}%
+                        </div>
+                      </div>
+                    </div>
+                  )}
                 </div>
               ) : (
-                <div className="rounded-2xl border border-gray-200 bg-[#F9FAFB] p-4 text-xs text-[#6B7280]">
-                  该本地 SKU 为在商品中心独立新建，暂无关联选品调研记录，可直接在此维护英德核心关键词与产品改良备注。
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-gray-200 bg-[#F9FAFB] p-4 text-xs text-[#6B7280]">
+                  <span>
+                    该本地 SKU 为在商品中心独立新建，暂无关联选品调研记录，可直接在此维护英德核心关键词与产品改良备注。
+                  </span>
+                  <span className="inline-flex shrink-0 items-center rounded-full border border-[#E5E7EB] bg-white px-2.5 py-0.5 text-[11px] font-medium text-[#4B5563]">
+                    手工建档 · 未经选品评估
+                  </span>
                 </div>
               )}
 

@@ -98,15 +98,20 @@ export function BlockCompliance({ form, onChange }: Props) {
           </p>
         </div>
 
-        <span
-          className={`inline-flex shrink-0 items-center rounded-full border px-2.5 py-0.5 text-xs font-medium ${
-            allPassed
-              ? "border-emerald-200/80 bg-emerald-50/80 text-emerald-700"
-              : "border-red-200/80 bg-red-50/80 text-red-700"
-          }`}
-        >
-          {allPassed ? "合规初筛已全部通过" : "存在未确认项（立项红线）"}
-        </span>
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <span className="rounded-full border border-[#E5E7EB] bg-[#F9FAFB] px-2.5 py-0.5 text-[11px] font-medium text-[#6B7280]">
+            英德合规硬红线
+          </span>
+          <span
+            className={`inline-flex shrink-0 items-center rounded-full border px-2.5 py-0.5 text-xs font-medium ${
+              allPassed
+                ? "border-emerald-200/80 bg-emerald-50/80 text-emerald-700"
+                : "border-red-200/80 bg-red-50/80 text-red-700"
+            }`}
+          >
+            {allPassed ? "合规初筛已全部通过" : "存在未确认项（立项红线）"}
+          </span>
+        </div>
       </div>
 
       {/* Step 1: Product Physical Attribute Quick-Screen Switches */}

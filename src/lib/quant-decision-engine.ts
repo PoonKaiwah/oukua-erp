@@ -218,6 +218,7 @@ export interface MarketplaceQuantAnalysis {
   anchorPrice: number | null;
   anchorPriceDetail: string;
   anchorPriceSource: MetricDataSourceTag;
+  anchorPriceOutlierWarning: string | null;
   effectiveFbaFee: number;
   fbaFeeSource: MetricDataSourceTag;
   fbaSizeTierLabel: string;
@@ -1414,31 +1415,51 @@ export function runMarketplaceQuantAnalysis(
   );
 
   // 5. Dual-Anchor Market Price (DE = min(cleaned P50, idealo.de); UK = cleaned P50)
+  // Guardrail: Anchor price is strictly for downward market-ceiling stress testing.
+  // Ignore aberrant idealo.de prices > 2.5x targetPrice (category mismatch like €659 patio umbrella vs €20 car sunshade).
   let anchorPrice: number | null = null;
   let anchorPriceDetail = "暂无市场价格锚点";
   let anchorPriceSource: MetricDataSourceTag = "CALCULATED";
+  let anchorPriceOutlierWarning: string | null = null;
   const cleanedMedian = pocketResult.medianPrice;
-  const idealoEur =
+  const rawIdealoEur =
     isDe &&
     typeof research.offsiteMaxPriceEur === "number" &&
     research.offsiteMaxPriceEur > 0
       ? round2(research.offsiteMaxPriceEur)
       : null;
 
+  let validIdealoEur: number | null = rawIdealoEur;
+  if (rawIdealoEur !== null && targetPrice > 0 && rawIdealoEur > targetPrice * 2.5) {
+    validIdealoEur = null;
+    anchorPriceOutlierWarning = `⚠️ idealo 均价（€${rawIdealoEur.toFixed(
+      2
+    )}）偏离目标价（€${targetPrice.toFixed(
+      2
+    )}）过大，疑似抓偏品类，已暂停用作锚点`;
+  }
+
   if (isDe) {
-    if (cleanedMedian !== null && cleanedMedian > 0 && idealoEur !== null) {
-      anchorPrice = Math.min(cleanedMedian, idealoEur);
+    if (cleanedMedian !== null && cleanedMedian > 0 && validIdealoEur !== null) {
+      anchorPrice = Math.min(cleanedMedian, validIdealoEur);
       anchorPriceDetail = `min(DE清洗中位 €${cleanedMedian.toFixed(
         2
-      )}, idealo.de €${idealoEur.toFixed(2)})`;
+      )}, idealo.de €${validIdealoEur.toFixed(2)})`;
       anchorPriceSource = "VERIFIED";
     } else if (cleanedMedian !== null && cleanedMedian > 0) {
       anchorPrice = cleanedMedian;
       anchorPriceDetail = `DE 清洗竞品 P50 中位价 €${cleanedMedian.toFixed(2)}`;
       anchorPriceSource = "VERIFIED";
-    } else if (idealoEur !== null) {
-      anchorPrice = idealoEur;
-      anchorPriceDetail = `idealo.de 站外中位价 €${idealoEur.toFixed(2)}`;
+    } else if (validIdealoEur !== null) {
+      // Downward-only stress ceiling: never inflate profit margin above target price using offsite median alone
+      anchorPrice =
+        targetPrice > 0 ? Math.min(targetPrice, validIdealoEur) : validIdealoEur;
+      anchorPriceDetail =
+        targetPrice > 0 && validIdealoEur > targetPrice
+          ? `idealo.de €${validIdealoEur.toFixed(2)}（高于目标价，按目标价 €${targetPrice.toFixed(
+              2
+            )} 下界压测）`
+          : `idealo.de 站外中位价 €${validIdealoEur.toFixed(2)}`;
       anchorPriceSource = "VERIFIED";
     }
   } else if (cleanedMedian !== null && cleanedMedian > 0) {
@@ -1947,6 +1968,7 @@ export function runMarketplaceQuantAnalysis(
     anchorPrice,
     anchorPriceDetail,
     anchorPriceSource,
+    anchorPriceOutlierWarning,
     effectiveFbaFee,
     fbaFeeSource,
     fbaSizeTierLabel: fbaTier?.tierLabel || "标准包裹（参考）",

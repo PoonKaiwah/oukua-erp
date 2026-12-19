@@ -14,6 +14,38 @@ function round2(n: number): number {
   return Math.round(n * 100) / 100;
 }
 
+function computeQuantile(sorted: number[], q: number): number {
+  if (sorted.length === 0) return 0;
+  if (sorted.length === 1) return sorted[0];
+  const pos = (sorted.length - 1) * q;
+  const base = Math.floor(pos);
+  const rest = pos - base;
+  const next = sorted[base + 1] ?? sorted[base];
+  return sorted[base] + rest * (next - sorted[base]);
+}
+
+function filterPricesWithIqr(sorted: number[]): {
+  cleaned: number[];
+  removedCount: number;
+} {
+  if (sorted.length < 4) {
+    return { cleaned: sorted, removedCount: 0 };
+  }
+  const q1 = computeQuantile(sorted, 0.25);
+  const q3 = computeQuantile(sorted, 0.75);
+  const iqr = q3 - q1;
+  const upperFence = iqr > 0 ? q3 + 1.5 * iqr : q3 * 2.2;
+  const lowerFence = Math.max(3, iqr > 0 ? q1 - 1.5 * iqr : q1 * 0.4);
+  const filtered = sorted.filter((p) => p >= lowerFence && p <= upperFence);
+  if (filtered.length < 2) {
+    return { cleaned: sorted, removedCount: 0 };
+  }
+  return {
+    cleaned: filtered,
+    removedCount: sorted.length - filtered.length,
+  };
+}
+
 function computeMedian(sorted: number[]): number {
   if (sorted.length === 0) return 0;
   const mid = Math.floor(sorted.length / 2);
@@ -87,12 +119,14 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const medianPriceEur = computeMedian(validPrices);
+    const iqrResult = filterPricesWithIqr(validPrices);
+    const cleanPrices = iqrResult.cleaned;
+    const medianPriceEur = computeMedian(cleanPrices);
     const avgPriceEur = round2(
-      validPrices.reduce((sum, n) => sum + n, 0) / validPrices.length
+      cleanPrices.reduce((sum, n) => sum + n, 0) / cleanPrices.length
     );
-    const minPriceEur = validPrices[0];
-    const maxPriceEur = validPrices[validPrices.length - 1];
+    const minPriceEur = cleanPrices[0];
+    const maxPriceEur = cleanPrices[cleanPrices.length - 1];
     const offerCount = Math.max(
       validPrices.length,
       Number.isFinite(Number(body?.offerCount)) ? Math.round(Number(body.offerCount)) : 0
@@ -118,8 +152,12 @@ export async function POST(request: NextRequest) {
       `德国站零售中位价 €${medianPriceEur.toFixed(2)}（均价 €${avgPriceEur.toFixed(
         2
       )}，区间 €${minPriceEur.toFixed(2)}–€${maxPriceEur.toFixed(2)}，${
-        validPrices.length
-      } 条有效报价 / ${offerCount} 商家）`,
+        cleanPrices.length
+      } 条有效报价${
+        iqrResult.removedCount > 0
+          ? `，IQR 已剔除 ${iqrResult.removedCount} 条异常高/低价`
+          : ""
+      } / ${offerCount} 商家）`,
       sampleTitles.length > 0 ? `参考品：${sampleTitles.slice(0, 3).join(" / ")}` : null,
       sourceUrl ? `来源：${sourceUrl}` : null,
     ]
@@ -168,7 +206,8 @@ export async function POST(request: NextRequest) {
         avgPriceEur,
         minPriceEur,
         maxPriceEur,
-        validPriceCount: validPrices.length,
+        validPriceCount: cleanPrices.length,
+        filteredOutlierCount: iqrResult.removedCount,
         offerCount,
         offsiteSources: currentSources,
         offsiteNotes: nextNotes,

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   Lightbulb,
@@ -39,6 +39,8 @@ interface Props {
     linkedResearchId?: string;
     linkedProductName?: string;
   }) => Promise<void>;
+  open?: boolean;
+  onClose?: () => void;
   onCloseMobile?: () => void;
   mobileOpen?: boolean;
 }
@@ -110,12 +112,26 @@ export function ProductAssociationDrawer({
   eurToCny,
   onTriggerAiDeep,
   onToggleMark,
+  open,
+  onClose,
   onCloseMobile,
   mobileOpen = false,
 }: Props) {
   const router = useRouter();
   const [adoptingId, setAdoptingId] = useState<string | null>(null);
   const [adoptError, setAdoptError] = useState<string | null>(null);
+
+  const isOpen = open ?? mobileOpen;
+  const handleClose = onClose ?? onCloseMobile;
+
+  useEffect(() => {
+    if (!isOpen || !handleClose) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") handleClose();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [isOpen, handleClose]);
 
   const handleCreateResearchFromConcept = async (
     concept: AssociatedProductConcept
@@ -224,18 +240,31 @@ export function ProductAssociationDrawer({
     if (!activeSignal) {
       return (
         <div className="rounded-2xl border border-[#E5E7EB] bg-white p-5 space-y-4">
-          <div className="flex items-center gap-2">
-            <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-[#F0F7FF] text-[#0071E3]">
-              <Lightbulb className="h-4 w-4" />
+          <div className="flex items-start justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-[#F0F7FF] text-[#0071E3]">
+                <Lightbulb className="h-4 w-4" />
+              </div>
+              <div>
+                <h3 className="text-sm font-semibold text-[#111827]">
+                  产品联想与站内交叉验证工作台
+                </h3>
+                <p className="text-[11px] text-[#6B7280]">
+                  先 AI 推演实体 SKU 并与英德亚马逊站内数据比对，再一键立项
+                </p>
+              </div>
             </div>
-            <div>
-              <h3 className="text-sm font-semibold text-[#111827]">
-                产品联想与站内交叉验证工作台
-              </h3>
-              <p className="text-[11px] text-[#6B7280]">
-                先 AI 推演实体 SKU 并与英德亚马逊站内数据比对，再一键立项
-              </p>
-            </div>
+            {handleClose && (
+              <button
+                type="button"
+                onClick={handleClose}
+                className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-[#E5E7EB] bg-white px-2.5 py-1 text-[11px] font-medium text-[#4B5563] hover:bg-[#F3F4F6] hover:text-[#111827] transition cursor-pointer"
+                aria-label="收起联想抽屉"
+              >
+                <span>收起</span>
+                <X className="h-3.5 w-3.5" />
+              </button>
+            )}
           </div>
 
           <div className="rounded-xl border border-[#E5E7EB] bg-[#F9FAFB] p-3.5 space-y-2 text-xs text-[#4B5563] leading-relaxed">
@@ -298,14 +327,16 @@ export function ProductAssociationDrawer({
             </div>
           </div>
 
-          {onCloseMobile && (
+          {handleClose && (
             <button
               type="button"
-              onClick={onCloseMobile}
-              className="xl:hidden rounded-lg border border-[#E5E7EB] p-1 text-[#6B7280] hover:text-[#111827] cursor-pointer"
-              aria-label="关闭联想面板"
+              onClick={handleClose}
+              title="收起抽屉（保留当前联想与交叉验证结果）"
+              className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-[#E5E7EB] bg-white px-2.5 py-1 text-[11px] font-medium text-[#4B5563] hover:bg-[#F3F4F6] hover:text-[#111827] transition cursor-pointer"
+              aria-label="收起联想抽屉"
             >
-              <X className="h-4 w-4" />
+              <span>收起</span>
+              <X className="h-3.5 w-3.5" />
             </button>
           )}
         </div>
@@ -536,21 +567,20 @@ export function ProductAssociationDrawer({
     );
   };
 
+  if (!isOpen) return null;
+
   return (
-    <>
-      {/* Desktop Sticky Right Workspace */}
-      <aside className="hidden xl:block xl:sticky xl:top-6">
+    <div
+      className="fixed inset-0 z-50 flex justify-end bg-black/25 backdrop-blur-[1.5px] transition-opacity"
+      onClick={(e) => {
+        if (e.target === e.currentTarget && handleClose) {
+          handleClose();
+        }
+      }}
+    >
+      <aside className="h-full w-full max-w-[580px] overflow-y-auto border-l border-[#E5E7EB] bg-[#F9FAFB] p-4 sm:p-5 shadow-2xl">
         {renderPanelContent()}
       </aside>
-
-      {/* Mobile / Tablet Slide-over Drawer */}
-      {mobileOpen && activeSignal && (
-        <div className="xl:hidden fixed inset-0 z-50 flex justify-end bg-black/30 backdrop-blur-[2px]">
-          <div className="h-full w-full max-w-md overflow-y-auto bg-[#F9FAFB] p-4 shadow-xl">
-            {renderPanelContent()}
-          </div>
-        </div>
-      )}
-    </>
+    </div>
   );
 }

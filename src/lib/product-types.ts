@@ -3,6 +3,7 @@ import type {
   ProductProfitStressSummary,
   RequirementKind,
 } from "./erp-rules-engine";
+import type { QuantVerdict, StrategyTrack } from "./quant-decision-engine";
 
 export type ProductStatus =
   | "PREPARING"
@@ -247,13 +248,30 @@ export interface SerializedMapping {
   updatedAt: string;
 }
 
+export interface SerializedQuantDecisionSummary {
+  verdict: QuantVerdict;
+  verdictLabel: string;
+  strategyTrack: StrategyTrack;
+  strategyBadge: string;
+  ukVerdict: QuantVerdict;
+  deVerdict: QuantVerdict;
+  profitProbabilityPct: number;
+  annualizedRoicPct: number;
+  peakCashTroughRmb: number;
+  marginAtAnchorPct: number | null;
+  dataConfidencePct: number;
+}
+
 export interface SerializedProductSelectionRef {
   id: string;
   name: string;
-  grade: string;
-  totalScore: number;
   targetSite: string;
   status: string;
+  quantDecision: SerializedQuantDecisionSummary | null;
+  /** @deprecated Legacy compatibility only; UI must render quantDecision */
+  grade?: string;
+  /** @deprecated Legacy compatibility only; UI must render quantDecision */
+  totalScore?: number;
 }
 
 export interface SerializedProduct {

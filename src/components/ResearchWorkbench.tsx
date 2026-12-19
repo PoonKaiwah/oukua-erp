@@ -654,7 +654,7 @@ export function ResearchWorkbench({ mode, initialData }: Props) {
       setTimeout(() => setJustSaved(false), 3200);
       showBanner(
         "success",
-        `已保存全部参数并同步评分（最新评分 ${saved.evaluation.totalScore} 分 · UK ${saved.evaluation.profit.uk.marginPct.toFixed(
+        `已保存全部参数并重算量化模型（${saved.evaluation.quantDecision.overallVerdictLabel} · UK ${saved.evaluation.profit.uk.marginPct.toFixed(
           1
         )}% / DE ${saved.evaluation.profit.de.marginPct.toFixed(1)}%）`
       );
@@ -865,7 +865,7 @@ export function ResearchWorkbench({ mode, initialData }: Props) {
             {justSaved ? (
               <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-xs font-medium text-emerald-700">
                 <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />
-                已保存全部参数并同步评分
+                已保存全部参数并同步量化模型
               </span>
             ) : (
               autoSyncLabel && (

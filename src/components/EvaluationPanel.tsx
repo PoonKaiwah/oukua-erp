@@ -173,6 +173,11 @@ function SiteQuantCard({ data }: { data: MarketplaceQuantAnalysis }) {
             ✓ 已联动 idealo.de
           </div>
         )}
+        {data.anchorPriceOutlierWarning && (
+          <div className="rounded-md border border-amber-200 bg-amber-50 px-1.5 py-1 text-[9.5px] font-medium text-amber-800 leading-snug">
+            {data.anchorPriceOutlierWarning}
+          </div>
+        )}
         <div className="flex justify-between">
           <span className="text-[#6B7280]">锚点净利率</span>
           <strong

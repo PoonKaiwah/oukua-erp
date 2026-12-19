@@ -68,11 +68,11 @@ interface Props {
   ) => void;
 }
 
-const TREND_SCORE_HINTS: Record<TrendStatus, string> = {
-  RISING: "+20 分",
-  STEADY: "+14 分",
-  SEASONAL: "+10 分",
-  DECLINING: "0 分",
+const TREND_CYCLE_HINTS: Record<TrendStatus, string> = {
+  RISING: "需求扩张",
+  STEADY: "常青刚需",
+  SEASONAL: "周期窗口",
+  DECLINING: "萎缩风险",
 };
 
 export function BlockOffSite({
@@ -91,6 +91,7 @@ export function BlockOffSite({
 
   const [fetchingSerp, setFetchingSerp] = useState(false);
   const [detectingSignals, setDetectingSignals] = useState(false);
+  const [editingEurPrice, setEditingEurPrice] = useState(false);
   const [liveNow, setLiveNow] = useState<Date>(() => new Date());
   const [probeDetails, setProbeDetails] = useState<SourceProbeDetail[]>([]);
 
@@ -741,11 +742,11 @@ export function BlockOffSite({
               区块 A · 站外数据分析（需求与趋势）
             </h2>
             <p className="mt-1 text-xs text-[#6B7280]">
-              支持一键直达英德站外调研站点、拉取 5 年历史趋势校验并自动探测英德社区热度、类目退货率与北美先行验证（周期与海运窗口权重 25 分）
+              支持一键直达英德站外调研站点、拉取 5 年历史趋势校验并自动探测英德社区热度、类目退货率与北美先行验证
             </p>
           </div>
-          <span className="shrink-0 rounded-full border border-[#E5E7EB] bg-[#F9FAFB] px-2.5 py-0.5 text-[11px] font-medium text-[#6B7280] tabular-nums">
-            25 分权重
+          <span className="shrink-0 rounded-full border border-[#E5E7EB] bg-[#F9FAFB] px-2.5 py-0.5 text-[11px] font-medium text-[#6B7280]">
+            需求周期与站外锚点
           </span>
         </div>
       </div>
@@ -1000,7 +1001,7 @@ export function BlockOffSite({
                       selected ? "text-[#D1D5DB]" : "text-[#9CA3AF]"
                     }`}
                   >
-                    {TREND_SCORE_HINTS[status]}
+                    {TREND_CYCLE_HINTS[status]}
                   </span>
                 </button>
               );
@@ -1155,7 +1156,7 @@ export function BlockOffSite({
                   className="h-4 w-4 rounded border-gray-300 accent-[#111827] cursor-pointer"
                 />
                 <span className="text-xs font-medium text-[#111827]">
-                  北美已验证热销（100 分海运模型 +2 供给确认加分）
+                  北美已验证热销（先行市场需求确认）
                 </span>
               </label>
 
@@ -1242,15 +1243,14 @@ export function BlockOffSite({
           <div>
             <div className="mb-2 flex items-center justify-between text-xs">
               <span className="font-medium text-[#374151]">
-                站外热度来源（自动探测，有命中 +15 分 / 无 +5 分）
+                站外热度来源（自动探测，用于验证需求存在性与价格天花板）
               </span>
               <span className="tabular-nums text-[#6B7280]">
                 已命中{" "}
                 <strong className="text-[#111827]">
                   {form.offsiteSources.length}
                 </strong>{" "}
-                / {OFFSITE_SOURCE_OPTIONS.length} 项（
-                {form.offsiteSources.length > 0 ? "+15 分" : "+5 分"}）
+                / {OFFSITE_SOURCE_OPTIONS.length} 项
               </span>
             </div>
 
@@ -1355,14 +1355,50 @@ export function BlockOffSite({
             </div>
 
             <div className="rounded-xl border border-[#E5E7EB] bg-[#F9FAFB] p-4">
-              <div className="flex items-center justify-between gap-2 text-[11px] font-medium text-[#6B7280]">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-medium text-[#6B7280]">
                 <span>站外零售中位数参考（德国站 EUR €）</span>
-                <span className="rounded border border-[#E5E7EB] bg-white px-1.5 py-0.5 text-[10px] font-medium text-[#374151]">
-                  中位数
-                </span>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setEditingEurPrice((v) => !v)}
+                    className="rounded border border-[#E5E7EB] bg-white px-1.5 py-0.5 text-[10px] font-medium text-[#374151] hover:border-[#111827] hover:text-[#111827] transition cursor-pointer"
+                  >
+                    {editingEurPrice ? "完成修正" : "手动修正"}
+                  </button>
+                  {form.offsiteMaxPriceEur !== null &&
+                    Number(form.offsiteMaxPriceEur) > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setLiveEurStats(null);
+                          setEditingEurPrice(false);
+                          onChange("offsiteMaxPriceEur", null);
+                        }}
+                        className="rounded border border-red-200 bg-red-50 px-1.5 py-0.5 text-[10px] font-medium text-red-700 hover:bg-red-100 transition cursor-pointer"
+                      >
+                        一键清空
+                      </button>
+                    )}
+                </div>
               </div>
               <div className="mt-2 flex items-baseline gap-2">
-                {resolvedEurPrice.median !== null ? (
+                {editingEurPrice ? (
+                  <div className="flex items-center gap-2 w-full">
+                    <span className="text-sm font-semibold text-[#111827]">€</span>
+                    <NumberInput
+                      value={form.offsiteMaxPriceEur ?? 0}
+                      min={0}
+                      onChange={(val) => {
+                        setLiveEurStats(null);
+                        onChange("offsiteMaxPriceEur", val > 0 ? val : null);
+                      }}
+                      className="w-32 rounded-lg border border-[#D1D5DB] bg-white px-2.5 py-1 text-sm font-semibold text-[#111827] focus:border-[#111827] focus:outline-none tabular-nums"
+                    />
+                    <span className="text-[11px] text-[#6B7280]">
+                      填 0 即清空锚点
+                    </span>
+                  </div>
+                ) : resolvedEurPrice.median !== null ? (
                   <span className="text-2xl font-semibold tracking-tight text-[#111827]">
                     €{resolvedEurPrice.median.toFixed(2)}
                   </span>
@@ -1372,6 +1408,15 @@ export function BlockOffSite({
                   </span>
                 )}
               </div>
+              {form.offsiteMaxPriceEur !== null &&
+                Number(form.offsiteMaxPriceEur) > 0 &&
+                form.deTargetPriceEur > 0 &&
+                Number(form.offsiteMaxPriceEur) > form.deTargetPriceEur * 2.5 && (
+                  <div className="mt-2 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-[11px] font-medium text-amber-800 leading-relaxed">
+                    ⚠️ idealo 均价（€{Number(form.offsiteMaxPriceEur).toFixed(2)}）偏离目标价（€
+                    {form.deTargetPriceEur.toFixed(2)}）超过 2.5 倍，疑似抓偏品类，已暂停用作锚点；可点击上方「一键清空」或「手动修正」。
+                  </div>
+                )}
               {resolvedEurPrice.stats && resolvedEurPrice.stats.sampleCount > 1 && (
                 <div className="mt-1 text-[11.5px] font-medium text-[#374151]">
                   样本均价 €{resolvedEurPrice.stats.average.toFixed(2)} · 区间 €

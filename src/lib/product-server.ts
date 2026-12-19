@@ -1,4 +1,5 @@
 import type {
+  Competitor,
   ComplianceChecklist,
   MarketplaceMapping,
   PackagingBomItem,
@@ -8,6 +9,7 @@ import type {
 } from "@prisma/client";
 import { prisma } from "./prisma";
 import { build1688SearchUrl } from "./sourcing";
+import { serializeResearch } from "./research-serializer";
 import {
   analyzeFbaSizeAndThreshold,
   calculate3ScenarioProfitMatrix,
@@ -26,6 +28,7 @@ import {
   type SerializedMapping,
   type SerializedPackagingBomItem,
   type SerializedProduct,
+  type SerializedQuantDecisionSummary,
 } from "./product-types";
 
 export const PRODUCT_FULL_INCLUDE = {
@@ -39,13 +42,8 @@ export const PRODUCT_FULL_INCLUDE = {
     orderBy: [{ marketplace: "asc" }, { createdAt: "asc" }],
   },
   selection: {
-    select: {
-      id: true,
-      name: true,
-      grade: true,
-      totalScore: true,
-      targetSite: true,
-      status: true,
+    include: {
+      competitors: true,
     },
   },
 } satisfies Prisma.ProductInclude;
@@ -54,11 +52,56 @@ export type ProductWithRelations = Product & {
   mappings: MarketplaceMapping[];
   packagingBomItems?: PackagingBomItem[];
   complianceChecklists?: ComplianceChecklist[];
-  selection?: Pick<
-    ProductResearch,
-    "id" | "name" | "grade" | "totalScore" | "targetSite" | "status"
-  > | null;
+  selection?: (ProductResearch & { competitors?: Competitor[] }) | null;
 };
+
+function buildSelectionQuantSummary(
+  selection: ProductResearch & { competitors?: Competitor[] }
+): SerializedQuantDecisionSummary | null {
+  try {
+    const serialized = serializeResearch({
+      ...selection,
+      competitors: selection.competitors ?? [],
+      product: null,
+    });
+    const ev = serialized.evaluation;
+    const q = ev.quantDecision;
+    const primary =
+      selection.targetSite === "DE"
+        ? q.de
+        : selection.targetSite === "UK"
+        ? q.uk
+        : q.portfolioRecommendation.bestPlanKey === "DE_ONLY"
+        ? q.de
+        : q.uk;
+
+    const dataConfidencePct =
+      selection.targetSite === "DE"
+        ? q.de.cleanResult.dataConfidencePct
+        : selection.targetSite === "UK"
+        ? q.uk.cleanResult.dataConfidencePct
+        : Math.max(
+            q.uk.cleanResult.dataConfidencePct,
+            q.de.cleanResult.dataConfidencePct
+          );
+
+    return {
+      verdict: q.overallVerdict,
+      verdictLabel: q.overallVerdictLabel,
+      strategyTrack: q.strategyTrack,
+      strategyBadge: ev.strategyBadge,
+      ukVerdict: q.uk.verdict,
+      deVerdict: q.de.verdict,
+      profitProbabilityPct: primary.monteCarlo.profitProbabilityPct,
+      annualizedRoicPct: primary.cashflow.annualizedRoicPct,
+      peakCashTroughRmb: primary.cashflow.peakCashTroughRmb,
+      marginAtAnchorPct: primary.marginAtAnchorPct,
+      dataConfidencePct,
+    };
+  } catch {
+    return null;
+  }
+}
 
 export function serializeMapping(row: MarketplaceMapping): SerializedMapping {
   const mp = normalizeMarketplace(row.marketplace) ?? "UK";
@@ -188,10 +231,9 @@ export function serializeProduct(row: ProductWithRelations): SerializedProduct {
       ? {
           id: row.selection.id,
           name: row.selection.name,
-          grade: row.selection.grade,
-          totalScore: row.selection.totalScore,
           targetSite: row.selection.targetSite,
           status: row.selection.status,
+          quantDecision: buildSelectionQuantSummary(row.selection),
         }
       : null,
     nameCn: row.nameCn,

@@ -981,9 +981,14 @@ export function BlockOnSite({
       {/* Header */}
       <div className="flex flex-col gap-3 border-b border-[#E5E7EB] pb-4 sm:flex-row sm:items-start sm:justify-between">
         <div>
-          <h2 className="text-base font-semibold tracking-tight text-[#111827]">
-            区块 B · 站内数据分析（竞争烈度）
-          </h2>
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 className="text-base font-semibold tracking-tight text-[#111827]">
+              区块 B · 站内数据分析（竞争烈度）
+            </h2>
+            <span className="rounded-full border border-[#E5E7EB] bg-[#F9FAFB] px-2.5 py-0.5 text-[11px] font-medium text-[#6B7280]">
+              竞争降噪与生态位
+            </span>
+          </div>
           <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs text-[#6B7280]">
             <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200/80 bg-emerald-50/70 px-2.5 py-0.5 text-[11px] font-medium text-emerald-700">
               <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />

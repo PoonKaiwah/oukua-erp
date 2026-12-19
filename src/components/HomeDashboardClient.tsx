@@ -68,7 +68,7 @@ export function HomeDashboardClient({
   const [loadingFree, setLoadingFree] = useState(false);
   const [loadingAi, setLoadingAi] = useState(false);
   const [assocError, setAssocError] = useState<string | null>(null);
-  const [mobileOpen, setMobileOpen] = useState(false);
+  const [drawerOpen, setDrawerOpen] = useState(false);
 
   const markStats = useMemo(() => {
     const vals = Object.values(signalMarks);
@@ -128,7 +128,7 @@ export function HomeDashboardClient({
   ) => {
     const runAiDirectly = Boolean(opts?.autoAi);
     setActiveSignal(signal);
-    setMobileOpen(true);
+    setDrawerOpen(true);
     setAssocError(null);
     setAssociation(null);
 
@@ -318,9 +318,8 @@ export function HomeDashboardClient({
         </div>
       )}
 
-      {/* Main Split Cockpit */}
-      <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
-        <div className="xl:col-span-8 space-y-3">
+      {/* Main Full-Width Intelligence Cockpit */}
+      <div className="w-full space-y-3">
           {/* Unified 3-Tab Intelligence Switcher + Persistent Signal Mark Filter */}
           <div className="flex flex-col gap-2 rounded-2xl border border-[#E5E7EB] bg-white p-2">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -367,16 +366,23 @@ export function HomeDashboardClient({
                 </button>
               </div>
 
-              {activeSignal && (
-                <button
-                  type="button"
-                  onClick={() => setMobileOpen(true)}
-                  className="xl:hidden inline-flex items-center gap-1 rounded-xl bg-[#0071E3] px-3 py-1.5 text-xs font-medium text-white cursor-pointer"
-                >
-                  <Lightbulb className="h-3.5 w-3.5" />
-                  <span>查看当前产品联想</span>
-                </button>
-              )}
+              <button
+                type="button"
+                onClick={() => setDrawerOpen(true)}
+                className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium transition cursor-pointer ${
+                  activeSignal || association
+                    ? "border-[#111827] bg-[#111827] text-white hover:bg-[#374151]"
+                    : "border-[#E5E7EB] bg-[#F9FAFB] text-[#111827] hover:border-[#D1D5DB] hover:bg-white"
+                }`}
+              >
+                <Sparkles className="h-3.5 w-3.5 text-[#0071E3]" />
+                <span>产品联想工作台</span>
+                {(loadingFree || loadingAi) ? (
+                  <span className="h-2 w-2 rounded-full bg-[#0071E3] animate-pulse" />
+                ) : activeSignal || association ? (
+                  <span className="h-2 w-2 rounded-full bg-emerald-400" />
+                ) : null}
+              </button>
             </div>
 
             {/* Signal Mark Filter Bar */}
@@ -490,28 +496,45 @@ export function HomeDashboardClient({
               onToggleMark={(p) => void handleToggleMark(p)}
             />
           )}
-        </div>
-
-        {/* Right Sticky Product Association Studio */}
-        <div className="xl:col-span-4">
-          <ProductAssociationDrawer
-            activeSignal={activeSignal}
-            activeSignalMark={
-              activeSignal ? signalMarks[activeSignal.signalId] : undefined
-            }
-            association={association}
-            loadingFree={loadingFree}
-            loadingAi={loadingAi}
-            error={assocError}
-            gbpToCny={initialRates.gbpToCny}
-            eurToCny={initialRates.eurToCny}
-            onTriggerAiDeep={handleTriggerAiDeep}
-            onToggleMark={handleToggleMark}
-            mobileOpen={mobileOpen}
-            onCloseMobile={() => setMobileOpen(false)}
-          />
-        </div>
       </div>
+
+      {/* Floating Right-Edge Toggle Pill when Drawer is Collapsed */}
+      {!drawerOpen && (
+        <button
+          type="button"
+          onClick={() => setDrawerOpen(true)}
+          className="fixed right-5 bottom-6 z-30 inline-flex items-center gap-2 rounded-full border border-[#E5E7EB] bg-white/95 backdrop-blur-md px-4 py-2.5 text-xs font-semibold text-[#111827] shadow-[0_8px_24px_rgba(17,24,39,0.12)] hover:border-[#111827] hover:bg-white transition cursor-pointer"
+        >
+          <Sparkles className="h-3.5 w-3.5 text-[#0071E3]" />
+          <span>产品联想工作台</span>
+          {(loadingFree || loadingAi) ? (
+            <span className="h-2 w-2 rounded-full bg-[#0071E3] animate-pulse" />
+          ) : activeSignal || association ? (
+            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700">
+              <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+              结果就绪
+            </span>
+          ) : null}
+        </button>
+      )}
+
+      {/* Collapsible Fixed Slide-Over Product Association Drawer */}
+      <ProductAssociationDrawer
+        activeSignal={activeSignal}
+        activeSignalMark={
+          activeSignal ? signalMarks[activeSignal.signalId] : undefined
+        }
+        association={association}
+        loadingFree={loadingFree}
+        loadingAi={loadingAi}
+        error={assocError}
+        gbpToCny={initialRates.gbpToCny}
+        eurToCny={initialRates.eurToCny}
+        onTriggerAiDeep={handleTriggerAiDeep}
+        onToggleMark={handleToggleMark}
+        open={drawerOpen}
+        onClose={() => setDrawerOpen(false)}
+      />
     </div>
   );
 }

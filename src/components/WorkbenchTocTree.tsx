@@ -69,6 +69,27 @@ export function useWorkbenchToc(
       (form.ukcaChecked ? 1 : 0) +
       (form.ceEprChecked ? 1 : 0);
 
+    const hasTrendCurve = Boolean(
+      form.trendData?.points && form.trendData.points.length > 0
+    );
+    let offsiteBadge = "待拉趋势";
+    let offsiteTone: TocSectionNode["badgeTone"] = "warn";
+    if (hasTrendCurve) {
+      if (form.trendStatus === "RISING") {
+        offsiteBadge = "持续上升";
+        offsiteTone = "success";
+      } else if (form.trendStatus === "STEADY") {
+        offsiteBadge = "平稳刚需";
+        offsiteTone = "success";
+      } else if (form.trendStatus === "SEASONAL") {
+        offsiteBadge = "季节波动";
+        offsiteTone = "neutral";
+      } else {
+        offsiteBadge = "趋势下滑";
+        offsiteTone = "danger";
+      }
+    }
+
     return [
       {
         id: "section-basic",
@@ -81,8 +102,8 @@ export function useWorkbenchToc(
         id: "section-block-a",
         label: "区块 A · 站外需求与趋势",
         shortLabel: "区块 A · 站外",
-        badge: `${evaluation.scores.offsiteTotal}分`,
-        badgeTone: evaluation.scores.offsiteTotal >= 25 ? "success" : "neutral",
+        badge: offsiteBadge,
+        badgeTone: offsiteTone,
         children: [
           { id: "section-a-keywords", label: "核心词与直达工具" },
           { id: "section-a-trends", label: "谷歌趋势曲线研判" },
@@ -128,10 +149,11 @@ export function useWorkbenchToc(
     ];
   }, [
     form.targetSite,
+    form.trendStatus,
+    form.trendData,
     form.patentChecked,
     form.ukcaChecked,
     form.ceEprChecked,
-    evaluation.scores.offsiteTotal,
     evaluation.onsite.sampleCount,
     evaluation.onsite.monopolyWarning,
     evaluation.profit.uk.marginPct,

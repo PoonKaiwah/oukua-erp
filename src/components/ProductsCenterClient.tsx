@@ -33,7 +33,12 @@ import {
   type ResearchStatus,
 } from "@/lib/evaluation";
 import type { ResearchPrepProject } from "@/lib/product-prep-types";
-import { ProductThumbnail, StatusBadge } from "./Badges";
+import {
+  ProductThumbnail,
+  QUANT_VERDICT_BADGE_META,
+  QuantVerdictBadge,
+  StatusBadge,
+} from "./Badges";
 import { CustomSelect } from "./CustomSelect";
 import { NumberInput } from "./NumberInput";
 import { ProductDetailDrawer } from "./ProductDetailDrawer";
@@ -805,6 +810,7 @@ export function ProductsCenterClient({
               <thead>
                 <tr className="border-b border-gray-200 bg-[#F9FAFB] text-xs font-medium text-[#6B7280]">
                   <th className="py-3.5 pl-5 pr-3">商品信息</th>
+                  <th className="px-3 py-3.5">量化通行证</th>
                   <th className="px-3 py-3.5">包装与 FBA 临界预警</th>
                   <th className="px-3 py-3.5 text-right">落地成本 / BOM</th>
                   <th className="px-3 py-3.5">英德平台映射</th>
@@ -867,6 +873,78 @@ export function ProductsCenterClient({
                             )}
                           </div>
                         </div>
+                      </td>
+
+                      {/* 1.5 Quantitative Verdict & Track */}
+                      <td className="px-3 py-4 whitespace-nowrap">
+                        {item.selection?.quantDecision ? (
+                          (() => {
+                            const qd = item.selection.quantDecision;
+                            const ukV = QUANT_VERDICT_BADGE_META[qd.ukVerdict];
+                            const deV = QUANT_VERDICT_BADGE_META[qd.deVerdict];
+                            return (
+                              <div className="space-y-1">
+                                <div className="flex items-center gap-1.5">
+                                  <QuantVerdictBadge verdict={qd.verdict} />
+                                  <span
+                                    title={
+                                      qd.strategyTrack === "AIR_FAST_TRACK"
+                                        ? "空运快反轨道"
+                                        : "海运长线轨道"
+                                    }
+                                    className="inline-flex items-center rounded-md border border-[#E5E7EB] bg-white px-1.5 py-0.5 text-[10px] font-medium text-[#374151]"
+                                  >
+                                    {qd.strategyTrack === "AIR_FAST_TRACK"
+                                      ? "✈️ 空运"
+                                      : "🚢 海运"}
+                                  </span>
+                                </div>
+                                <div className="flex items-center gap-1.5 text-[10.5px] text-[#6B7280]">
+                                  <span>
+                                    UK{" "}
+                                    <strong className="text-[#111827]">
+                                      {ukV.shortLabel}
+                                    </strong>
+                                  </span>
+                                  <span className="text-[#D1D5DB]">·</span>
+                                  <span>
+                                    DE{" "}
+                                    <strong className="text-[#111827]">
+                                      {deV.shortLabel}
+                                    </strong>
+                                  </span>
+                                </div>
+                                <div className="flex items-center gap-2 text-[10.5px] text-[#4B5563]">
+                                  <span>
+                                    P(&gt;0){" "}
+                                    <strong
+                                      className={
+                                        qd.profitProbabilityPct >= 80
+                                          ? "text-emerald-700"
+                                          : qd.profitProbabilityPct < 70
+                                          ? "text-red-600"
+                                          : "text-amber-700"
+                                      }
+                                    >
+                                      {qd.profitProbabilityPct.toFixed(0)}%
+                                    </strong>
+                                  </span>
+                                  <span className="text-[#D1D5DB]">|</span>
+                                  <span>
+                                    ROIC{" "}
+                                    <strong className="text-[#111827]">
+                                      {qd.annualizedRoicPct.toFixed(0)}%
+                                    </strong>
+                                  </span>
+                                </div>
+                              </div>
+                            );
+                          })()
+                        ) : (
+                          <span className="inline-flex items-center rounded-full border border-[#E5E7EB] bg-[#F9FAFB] px-2.5 py-1 text-[11px] font-medium text-[#6B7280]">
+                            手工建档 · 未经选品评估
+                          </span>
+                        )}
                       </td>
 
                       {/* 2. Packaging, Real-Time Chargeable Weight (/5000) & FBA Threshold Alert */}

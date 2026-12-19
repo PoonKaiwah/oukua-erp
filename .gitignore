@@ -25,7 +25,8 @@ public/uploads/*
 *.xlsx
 *.xls
 
-# 临时导出文件
+# 临时导出文件与本地服务日志
+.logs/
 project-clean.zip
 part*-*.txt
 repomix-output.xml

@@ -2,6 +2,26 @@
 
 All notable changes to **欧跨 ERP（Amazon UK & DE 跨境自研系统）** are documented in this file.
 
+## [2026-12-19] 全站统一量化通行证、修复 idealo 离群锚点、首页抽屉全宽化与本地采集一键拉起
+
+### 选品工作台清理旧打分残留 & `idealo.de` 异常高价锚点防护
+- **全面移除旧版百分制与权重分文案**：
+  - `WorkbenchTocTree.tsx`：移除区块 A 的 `XX分` 徽章，改为趋势数据就绪状态（`待拉趋势 / 持续上升 / 平稳刚需 / 季节波动 / 趋势下滑`）。
+  - `BlockOffSite.tsx`、`BlockOnSite.tsx`、`BlockProfit.tsx`、`BlockCompliance.tsx`、`ResearchWorkbench.tsx`：彻底移除 `25 分权重`、`30 分权重`、`+20/+15/+5 分`、`100 分海运模型 +2 加分` 与旧评分保存提示，统一为量化业务定位标签（`需求周期与站外锚点`、`竞争降噪与生态位`、`双轨成本与抗压算账`、`英德合规硬红线`）。
+- **修复 `idealo.de` 异常高价污染锚点价 Bug**：
+  - `src/app/api/offsite-signals/idealo-push/route.ts`：计算德国零售中位价前新增 IQR 四分位离群值过滤，拦截混入的跨品类异常高/低价。
+  - `src/lib/quant-decision-engine.ts` & `EvaluationPanel.tsx` & `BlockOffSite.tsx`：锚点价严格用于向下压测市场天花板；当 `offsiteMaxPriceEur > 2.5 × 目标售价` 时自动忽略离群值并输出黄色预警，并在区块 A 提供德国站外中位价「手动修正」与「一键清空」入口。
+
+### 商品中心全面切换为量化通行证体系
+- **`product-types.ts`、`product-server.ts`、`/api/products/from-selection`、`/api/research/[id]/approve`**：关联 `ProductResearch` 时通过 `serializeResearch` / `evaluateResearch` 透出完整 `quantDecision` 摘要（通行证、海运/空运轨道、UK/DE 独立结论、蒙特卡洛胜率、年化 ROIC、峰值资金、锚点净利率、数据置信度）。
+- **`Badges.tsx`、`ProductsCenterClient.tsx`、`ProductDetailDrawer.tsx`**：新增 `QuantVerdictBadge` 统一通行证徽章，全面移除旧版 `XX 分` / `S/A/C 评分`，手工建档商品优雅展示「手工建档 · 未经选品评估」。
+
+### 首页「产品联想与站内交叉验证工作台」抽屉化与全宽释放
+- **`HomeDashboardClient.tsx` & `ProductAssociationDrawer.tsx`**：移除固定占宽 1/3 的右侧分栏，首页主内容区默认 100% 占满全宽；将联想工作台重构为默认收起的右侧浮层抽屉（宽度 `580px`），点击顶部/右下角「✨ 产品联想工作台」按钮或任意信号/热词/气象脉冲自动滑出，支持遮罩与 `Esc` 收起且完整保留当前结果。
+
+### 启动脚本自动拉起本地 8001 / 8002 开源采集服务
+- **`启动欧跨ERP.command`、`.env.example`、`.gitignore`**：启动主服务前自动检测 `8001` / `8002`（及可选 `8003`）端口并后台拉起本地开源采集服务（支持 `.env` 配置目录及自动扫描常见目录与 Python venv/uvicorn 入口），日志统一写入 `.logs/scraper-*.log`（已加入 `.gitignore`），最长等待 8 秒不阻塞主应用，退出时自动 `trap cleanup` 清理本次拉起的子进程。
+
 ## [2026-12-19] 政策公报卡片排版重构、HTML 实体解码与双语需求传导升级
 
 ### HTML 实体完整解码与正文抓取升级

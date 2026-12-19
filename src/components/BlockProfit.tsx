@@ -447,8 +447,8 @@ export function BlockProfit({
             统一对齐商品中心口径：体积重 (÷5000)、FBA 尺寸临界预警、四项落地成本、三档压力测试矩阵、最大 ACOS 红线与海运最晚下单死线
           </p>
         </div>
-        <span className="shrink-0 rounded-full border border-[#E5E7EB] bg-[#F9FAFB] px-2.5 py-0.5 text-[11px] font-medium text-[#6B7280] tabular-nums">
-          30 分权重
+        <span className="shrink-0 rounded-full border border-[#E5E7EB] bg-[#F9FAFB] px-2.5 py-0.5 text-[11px] font-medium text-[#6B7280]">
+          双轨成本与抗压算账
         </span>
       </div>
 

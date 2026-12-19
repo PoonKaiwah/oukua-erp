@@ -60,7 +60,10 @@ export async function POST(request: NextRequest, context: RouteContext) {
           status: "APPROVED",
         });
 
-        if (prepared.evaluation.grade === "PENDING_COMPETITORS") {
+        if (
+          prepared.evaluation.quantDecision.overallVerdict === "PENDING" ||
+          prepared.evaluation.onsite.sampleCount === 0
+        ) {
           throw new Error(
             "PENDING:请先在区块 B 录入或导入至少 1 条竞品样本后再确认立项"
           );
@@ -89,7 +92,10 @@ export async function POST(request: NextRequest, context: RouteContext) {
         });
       } else {
         const serialized = serializeResearch(existing);
-        if (serialized.evaluation.grade === "PENDING_COMPETITORS") {
+        if (
+          serialized.evaluation.quantDecision.overallVerdict === "PENDING" ||
+          serialized.evaluation.onsite.sampleCount === 0
+        ) {
           throw new Error(
             "PENDING:请先在区块 B 录入或导入至少 1 条竞品样本后再确认立项"
           );
