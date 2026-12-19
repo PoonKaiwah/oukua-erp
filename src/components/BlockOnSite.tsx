@@ -164,7 +164,9 @@ export function BlockOnSite({
     type: "success" | "info" | "error";
     text: string;
     amazonUrl?: string;
+    amazonUrlLabel?: string;
   } | null>(null);
+  const [scrapeTargetCount, setScrapeTargetCount] = useState<30 | 60 | 100>(60);
 
   const [showAddForm, setShowAddForm] = useState(false);
   const [draft, setDraft] = useState<CompetitorInput>(() => ({
@@ -339,8 +341,13 @@ export function BlockOnSite({
 
   // Calculate all 4 stat cards strictly from active site filter (no GBP/EUR mixing)
   const activeMetrics = useMemo(
-    () => calculateOnSiteMetrics(filteredCompetitors),
-    [filteredCompetitors]
+    () =>
+      calculateOnSiteMetrics(filteredCompetitors, new Date(), [
+        form.ukKeyword,
+        form.deKeyword,
+        form.name,
+      ]),
+    [filteredCompetitors, form.ukKeyword, form.deKeyword, form.name]
   );
 
   // Active site quant analysis from Execution Pack A
@@ -436,7 +443,7 @@ export function BlockOnSite({
     }, 3500);
   };
 
-  // Zero-Cost Local Open-Source Channel: omkarcloud/amazon-scraper (localhost:8001) Top 20
+  // Zero-Cost Local Open-Source Channel: serial paginated capture (30 / 60 / 100) with partial-save protection
   const handleLocalScraperCapture = async () => {
     const captureSite: "UK" | "DE" | "UK_DE" =
       activeSiteTab === "UK"
@@ -456,6 +463,7 @@ export function BlockOnSite({
           site: captureSite,
           ukKeyword: form.ukKeyword,
           deKeyword: form.deKeyword,
+          targetCount: scrapeTargetCount,
         }),
       });
       const data = (await res.json()) as {
@@ -463,14 +471,42 @@ export function BlockOnSite({
         persisted?: boolean;
         competitors?: CompetitorInput[];
         sitesFetched?: Array<"UK" | "DE">;
+        fallbackSite?: "UK" | "DE";
+        fallbackSearchUrl?: string;
         notice?: string;
         error?: string;
       };
 
+      const buildFallbackSearchUrl = (): { url?: string; label?: string } => {
+        if (data.fallbackSearchUrl) {
+          const s = data.fallbackSite || (captureSite === "DE" ? "DE" : "UK");
+          return {
+            url: data.fallbackSearchUrl,
+            label: `打开 Amazon ${s} 搜索页（用插件一键采集）`,
+          };
+        }
+        const kw =
+          captureSite === "DE"
+            ? form.deKeyword.trim()
+            : form.ukKeyword.trim() || form.deKeyword.trim();
+        if (!kw) return {};
+        const siteCode = captureSite === "DE" ? "DE" : "UK";
+        const dom = siteCode === "DE" ? "amazon.de" : "amazon.co.uk";
+        return {
+          url: `https://www.${dom}/s?k=${encodeURIComponent(kw)}`,
+          label: `打开 Amazon ${siteCode} 搜索页（用插件一键采集）`,
+        };
+      };
+
       if (!res.ok || !data.ok) {
+        const fb = buildFallbackSearchUrl();
         setFeedback({
           type: "error",
-          text: data.error || "本地开源采集前 20 名失败，请确认 8001 服务已启动或改用 Chrome 插件。",
+          text:
+            data.error ||
+            "本地开源采集失败，请确认 8001 服务已启动或打开搜索页用 Chrome 插件一键采集。",
+          amazonUrl: fb.url,
+          amazonUrlLabel: fb.label,
         });
         return;
       }
@@ -478,7 +514,7 @@ export function BlockOnSite({
       if (data.persisted && Array.isArray(data.competitors)) {
         onChangeCompetitors(
           data.competitors,
-          data.notice || "本地开源采集前 20 名已完成并入库",
+          data.notice || "本地开源补采已完成并入库",
           true
         );
       } else if (Array.isArray(data.competitors)) {
@@ -514,7 +550,11 @@ export function BlockOnSite({
       setCurrentPage(1);
       setFeedback({
         type: "success",
-        text: data.notice || "本地开源采集前 20 名已完成（0 成本）。",
+        text: data.notice || `本地开源采集已完成（目标 ${scrapeTargetCount} 条 · 0 成本）。`,
+        amazonUrl: data.fallbackSearchUrl || undefined,
+        amazonUrlLabel: data.fallbackSearchUrl
+          ? `打开 Amazon ${data.fallbackSite || "UK"} 搜索页（用插件补采）`
+          : undefined,
       });
     } catch {
       setFeedback({
@@ -1107,7 +1147,7 @@ export function BlockOnSite({
                 rel="noopener noreferrer"
                 className="inline-flex items-center gap-1 rounded-lg bg-[#111827] px-2.5 py-1 text-[11px] font-medium text-white hover:bg-[#374151] transition"
               >
-                <span>在 Chrome 打开商品页</span>
+                <span>{feedback.amazonUrlLabel || "在 Chrome 打开商品页"}</span>
                 <ExternalLink className="h-3 w-3" />
               </a>
             )}
@@ -1503,39 +1543,59 @@ export function BlockOnSite({
             </button>
           )}
 
-          {/* Zero-Cost Local Open-Source Amazon Scraper Top 20 */}
-          <button
-            type="button"
-            onClick={() => void handleLocalScraperCapture()}
-            disabled={capturingLocalScraper}
-            title={`零成本本地开源引擎（localhost:8001 · omkarcloud/amazon-scraper）采集${
-              activeSiteTab === "UK"
-                ? "英国站 (amazon.co.uk)"
-                : activeSiteTab === "DE"
-                ? "德国站 (amazon.de)"
-                : form.targetSite === "UK"
-                ? "英国站 (amazon.co.uk)"
-                : form.targetSite === "DE"
-                ? "德国站 (amazon.de)"
-                : "英德双站"
-            }自然搜索前 20 名`}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-[#E5E7EB] bg-white px-3 py-2 text-xs font-medium text-[#374151] hover:border-[#111827] hover:bg-[#F9FAFB] hover:text-[#111827] transition cursor-pointer disabled:opacity-60"
-          >
-            {capturingLocalScraper ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin text-[#0071E3]" />
-            ) : (
-              <Zap className="h-3.5 w-3.5" />
-            )}
-            <span>
-              {capturingLocalScraper
-                ? "开源补采中..."
-                : activeSiteTab === "UK"
-                ? "开源补采 UK 前 20 名"
-                : activeSiteTab === "DE"
-                ? "开源补采 DE 前 20 名"
-                : "开源补采前 20 名"}
-            </span>
-          </button>
+          {/* Zero-Cost Local Open-Source Amazon Scraper (30 / 60 / 100 serial pagination) */}
+          <div className="inline-flex items-center rounded-xl border border-[#E5E7EB] bg-white p-0.5 tabular-nums">
+            {([30, 60, 100] as const).map((cnt) => {
+              const active = scrapeTargetCount === cnt;
+              return (
+                <button
+                  key={cnt}
+                  type="button"
+                  disabled={capturingLocalScraper}
+                  onClick={() => setScrapeTargetCount(cnt)}
+                  className={`rounded-lg px-2 py-1.5 text-[11px] font-medium transition cursor-pointer disabled:opacity-50 ${
+                    active
+                      ? "bg-[#111827] text-white"
+                      : "text-[#6B7280] hover:bg-[#F3F4F6] hover:text-[#111827]"
+                  }`}
+                >
+                  {cnt}条
+                </button>
+              );
+            })}
+            <button
+              type="button"
+              onClick={() => void handleLocalScraperCapture()}
+              disabled={capturingLocalScraper}
+              title={`零成本本地开源引擎（localhost:8001）串行翻页采集${
+                activeSiteTab === "UK"
+                  ? "英国站 (amazon.co.uk)"
+                  : activeSiteTab === "DE"
+                  ? "德国站 (amazon.de)"
+                  : form.targetSite === "UK"
+                  ? "英国站 (amazon.co.uk)"
+                  : form.targetSite === "DE"
+                  ? "德国站 (amazon.de)"
+                  : "英德双站"
+              }自然搜索前 ${scrapeTargetCount} 名（含页间随机防反爬间隔与部分落库保护）`}
+              className="ml-0.5 inline-flex items-center gap-1.5 rounded-lg bg-[#F9FAFB] px-2.5 py-1.5 text-xs font-medium text-[#111827] hover:bg-[#F3F4F6] transition cursor-pointer disabled:opacity-60"
+            >
+              {capturingLocalScraper ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin text-[#0071E3]" />
+              ) : (
+                <Zap className="h-3.5 w-3.5" />
+              )}
+              <span>
+                {capturingLocalScraper
+                  ? `串行翻页采集中 (${scrapeTargetCount}条)...`
+                  : activeSiteTab === "UK"
+                  ? "开源补采 UK"
+                  : activeSiteTab === "DE"
+                  ? "开源补采 DE"
+                  : "开源补采"}
+              </span>
+            </button>
+          </div>
         </div>
       </div>
 
@@ -1715,13 +1775,20 @@ export function BlockOnSite({
                 : "text-[#111827]"
             }`}
           >
-            {activeMetrics.top3MonopolyPct.toFixed(1)}%
+            {activeMetrics.identifiedBrandCount >= 3
+              ? `${activeMetrics.top3MonopolyPct.toFixed(1)}%`
+              : activeMetrics.sampleCount > 0
+              ? "待识别品牌"
+              : "0.0%"}
           </div>
           <div className="mt-1 truncate text-[11px] text-[#6B7280]">
-            {activeMetrics.top3Brands.length > 0
-              ? activeMetrics.top3Brands
+            {activeMetrics.identifiedBrandCount >= 3 &&
+            activeMetrics.top3Brands.length > 0
+              ? `${activeMetrics.top3Brands
                   .map((b) => `${b.brand} ${b.sharePct}%`)
-                  .join(" · ")
+                  .join(" · ")}（品牌覆盖 ${activeMetrics.identifiedBrandCoveragePct}%）`
+              : activeMetrics.sampleCount > 0
+              ? `已识别品牌 ${activeMetrics.identifiedBrandCount}/${activeMetrics.sampleCount} 条（覆盖率 ${activeMetrics.identifiedBrandCoveragePct}%，补采详情可识别品牌）`
               : activeSiteTab === "DE"
               ? "等待德国站竞品数据"
               : activeSiteTab === "UK"

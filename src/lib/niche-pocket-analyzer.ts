@@ -57,6 +57,8 @@ export interface NichePocketAnalysisResult {
   variationSpreadWarning: boolean; // avgVariationCount > 6
   pageQualityGapRatePct: number; // missing A+/Video or 3.5-4.1★ still selling >= 80/mo
   top3MonopolyPct: number;
+  identifiedBrandCount: number;
+  identifiedBrandCoveragePct: number;
 
   // Review catch-up moat model
   reviewCatchupMonths: number;
@@ -99,6 +101,8 @@ function buildEmptyResult(site: MarketplaceSite): NichePocketAnalysisResult {
     variationSpreadWarning: false,
     pageQualityGapRatePct: 0,
     top3MonopolyPct: 0,
+    identifiedBrandCount: 0,
+    identifiedBrandCoveragePct: 0,
     reviewCatchupMonths: 0,
     entrantMonthlyReviewsEst: 0,
     moatIrreversible: false,
@@ -322,18 +326,29 @@ export function analyzeNichePockets(
   const tailSurvivalRatePct =
     tailSlice.length > 0 ? round1((tailSurvivors / tailSlice.length) * 100) : 0;
 
-  // Top 3 brand monopoly
+  // Top 3 brand monopoly: strictly exclude unrecognized/empty brands to prevent false 90%+ monopoly
   const brandSalesMap = new Map<string, number>();
+  let identifiedBrandCount = 0;
+  let identifiedBrandSales = 0;
   for (const c of cleanSamples) {
-    const b = String(c.brand || "Unknown").trim() || "Unknown";
-    brandSalesMap.set(b, (brandSalesMap.get(b) || 0) + Math.max(0, c.monthlySales));
+    const cleanBrand = String(c.brand || "").trim();
+    if (!cleanBrand) continue;
+    identifiedBrandCount += 1;
+    const sales = Math.max(0, c.monthlySales);
+    identifiedBrandSales += sales;
+    const key = cleanBrand.toLowerCase();
+    brandSalesMap.set(key, (brandSalesMap.get(key) || 0) + sales);
   }
+  const identifiedBrandCoveragePct =
+    n > 0 ? round1((identifiedBrandCount / n) * 100) : 0;
   const top3Sales = Array.from(brandSalesMap.values())
     .sort((a, b) => b - a)
     .slice(0, 3)
     .reduce((sum, v) => sum + v, 0);
   const top3MonopolyPct =
-    totalSales > 0 ? round1((top3Sales / totalSales) * 100) : 0;
+    identifiedBrandCount >= 3 && identifiedBrandSales > 0
+      ? round1((top3Sales / identifiedBrandSales) * 100)
+      : 0;
 
   // Amazon self / CN seller / Variations / Page quality gap
   const amazonSelfCount = cleanSamples.filter((c) => c.isAmazonSelf).length;
@@ -418,6 +433,8 @@ export function analyzeNichePockets(
     variationSpreadWarning,
     pageQualityGapRatePct,
     top3MonopolyPct,
+    identifiedBrandCount,
+    identifiedBrandCoveragePct,
     reviewCatchupMonths,
     entrantMonthlyReviewsEst,
     moatIrreversible,

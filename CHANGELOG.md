@@ -2,6 +2,23 @@
 
 All notable changes to **欧跨 ERP（Amazon UK & DE 跨境自研系统）** are documented in this file.
 
+## [2026-12-19] 选品工作台开源补采扩容、趋势直连兜底、悬浮防遮挡与品牌垄断度去误判
+
+### 开源补采升级 30 / 60 / 100 条串行翻页 + 部分落库 + UK 202 兜底
+- **`scrapers/amazon-scraper/server.mjs`、`src/lib/local-scrapers.ts`、`src/app/api/competitors/local-scrape/route.ts`**：
+  - 新增 `targetCount` 参数（支持 `30 / 60 / 100` 条，默认 `60`），改为最多 6 页**串行翻页抓取**并按 ASIN 跨页去重，页间加入 `1200–2000ms` 随机间隔防反爬。
+  - 实现**部分成功保护（Partial Save）**：前几页已抓到的竞品在后续翻页遇到反爬时正常落库并温和提示止损页码，不丢弃已采数据。
+  - UK 站透传 `country=GB` / `domain=amazon.co.uk`，首次 202/空结果自动等待 2 秒并降级短词重试 1 次；仍拦截时返回结构化 `fallbackSearchUrl`。
+- **`src/components/BlockOnSite.tsx`**：补采按钮升级为 `30条 / 60条 / 100条` 紧凑切换控件，错误提示栏支持一键「打开 Amazon UK/DE 搜索页（用插件一键采集）」。
+
+### Google 5 年趋势 & 北美（US）验证内置免 Key 直连兜底
+- **新增 `src/lib/trends-direct-server.ts` & 升级 `/api/offsite-trends`**：保留本地 `8002` 作为优先通道，当 `8002` 未启动或超时时自动无缝降级到 Next.js 内置免 Key 直连 Google Trends（会话 Cookie 预热 + `/trends/api/explore` + `/trends/api/widgetdata/multiline`），同时覆盖 `GB`、`DE` 与北美 `US` 5 年曲线。
+- **`src/components/BlockOffSite.tsx`**：仅在 `8002` 与内置直连均失败时展示降级引导，改为「导入官方 CSV / 检查代理设置」，移除误导性的「立即配置 API Key」。
+
+### 悬浮「立项书」防遮挡 & 品牌名误判虚高垄断度修复
+- **`src/components/EvaluationPanel.tsx`**：收起态悬浮胶囊移至右下角（`fixed bottom-6 right-6 z-40`），彻底避免遮挡区块 A 顶部 CSV 按钮与正文表单控件。
+- **新增 `src/lib/brand-utils.ts` 并接入 `competitor-ingest.ts`、`competitor-cleaner.ts`、`niche-pocket-analyzer.ts`、`evaluation.ts`、`BlockOnSite.tsx`**：自动剥离 `Besuchen Sie den ...-Store` / `Visit the ... Store` 等前缀，拦截通用德/英品类词、超长德语复合名词（如 `Frontscheibenabdeckung`）及当前调研关键词词根，严禁把标题首词强行当成品牌；Top 3 品牌垄断度仅在已识别品牌的有效样本上统计并注明品牌覆盖率，彻底消除虚假 90%+ 垄断预警。
+
 ## [2026-12-19] 内置零依赖本地采集服务（8001/8002）与全站接口调通
 
 ### 内置开箱即用本地开源采集微服务

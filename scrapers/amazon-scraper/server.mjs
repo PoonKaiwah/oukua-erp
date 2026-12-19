@@ -483,32 +483,36 @@ const server = http.createServer(async (req, res) => {
       const countryRaw = (
         u.searchParams.get("country") ||
         u.searchParams.get("domain") ||
-        "uk"
+        "gb"
       ).toLowerCase();
       const site = countryRaw.includes("de") ? "DE" : "UK";
+      const pageRaw = Number.parseInt(u.searchParams.get("page") || "1", 10);
+      const page = Number.isFinite(pageRaw) && pageRaw >= 1 && pageRaw <= 10 ? pageRaw : 1;
       if (!query) {
         return sendJson(res, 400, { error: "Missing query parameter", results: [] });
       }
 
-      const cacheKey = `search:${site}:${query.toLowerCase()}`;
+      const cacheKey = `search:${site}:p${page}:${query.toLowerCase()}`;
       const cached = getCache(cacheKey);
       if (cached) return sendJson(res, 200, cached);
 
       const host = site === "DE" ? "www.amazon.de" : "www.amazon.co.uk";
       const lang = site === "DE" ? "de-DE,de;q=0.9,en;q=0.7" : "en-GB,en;q=0.9";
-      const url = `https://${host}/s?k=${encodeURIComponent(query)}`;
+      const url = `https://${host}/s?k=${encodeURIComponent(query)}${page > 1 ? `&page=${page}` : ""}`;
       const fetched = await fetchPageHtml(url, lang, site);
 
       if (!fetched.ok) {
         return sendJson(res, 200, {
           site,
           query,
+          page,
           blocked: fetched.blocked,
+          httpStatus: fetched.status,
           error: fetched.error,
           results: [],
           message: fetched.blocked
-            ? `Amazon ${site} 站返回反爬校验（HTTP ${fetched.status}），请在 Chrome 浏览器中打开搜索页并通过免费插件一键推送。`
-            : `抓取 Amazon ${site} 搜索页失败（${fetched.error}）。`,
+            ? `Amazon ${site} 站第 ${page} 页返回反爬校验（HTTP ${fetched.status}），请在 Chrome 浏览器中打开搜索页并通过免费插件一键推送。`
+            : `抓取 Amazon ${site} 第 ${page} 页搜索结果失败（${fetched.error}）。`,
         });
       }
 
@@ -516,7 +520,9 @@ const server = http.createServer(async (req, res) => {
       const payload = {
         site,
         query,
+        page,
         blocked: false,
+        httpStatus: fetched.status,
         count: results.length,
         results,
       };

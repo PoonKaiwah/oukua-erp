@@ -439,7 +439,7 @@ export function EvaluationPanel({
         type="button"
         onClick={onToggleOpen}
         aria-label="展开投研级量化立项书"
-        className="fixed right-6 top-[168px] xl:top-[124px] z-30 inline-flex items-center gap-2.5 rounded-full border border-[#E5E7EB] bg-white/95 backdrop-blur-md px-4 py-2 text-xs font-semibold text-[#111827] shadow-[0_6px_20px_rgba(0,0,0,0.08)] hover:border-[#111827] hover:bg-[#111827] hover:text-white transition cursor-pointer group tabular-nums"
+        className="fixed bottom-6 right-6 z-40 inline-flex items-center gap-2.5 rounded-full border border-[#E5E7EB] bg-white/95 backdrop-blur-md px-4 py-2.5 text-xs font-semibold text-[#111827] shadow-[0_8px_24px_rgba(0,0,0,0.12)] hover:border-[#111827] hover:bg-[#111827] hover:text-white transition cursor-pointer group tabular-nums"
       >
         <span className={`h-2 w-2 rounded-full ${overallStyle.dotClass}`} />
         <BarChart3 className="h-3.5 w-3.5 text-[#6B7280] group-hover:text-white/80 transition" />

@@ -5,6 +5,7 @@ import { serializeResearch } from "@/lib/research-serializer";
 import { getAmazonSizeTier, resolveAmazonSizeTierLabel } from "@/lib/fba-size-tier";
 import { normalizeCompetitorSite } from "@/lib/competitor-utils";
 import { resolveLaunchDateAndDays } from "@/lib/listing-date-utils";
+import { sanitizeCompetitorBrand } from "@/lib/brand-utils";
 import { classifyMarketItemCycle } from "@/lib/market-analyzer";
 import { buildEvaluationSummaryDbFields } from "@/lib/seed-data";
 import {
@@ -94,20 +95,10 @@ function toOptionalNumber(val: unknown): number | null {
   return Number.isFinite(n) ? n : null;
 }
 
-function inferBrandFromTitle(brand: string, title: string): string {
-  const b = (brand || "").trim();
-  if (b && b.toLowerCase() !== "unknown") return b;
-  const t = (title || "").trim();
-  if (!t) return "未知品牌";
-  const firstToken = t.split(/[\s\-|,–—]+/)[0]?.trim() || "";
-  if (
-    firstToken.length >= 2 &&
-    firstToken.length <= 24 &&
-    !/^\d+$/.test(firstToken)
-  ) {
-    return firstToken;
-  }
-  return "未知品牌";
+function inferBrandFromTitle(brand: string, _title: string): string {
+  void _title;
+  // Strictly sanitize real brand field; never treat title's first word or German compound category nouns as a brand
+  return sanitizeCompetitorBrand(brand);
 }
 
 function parseBadgesList(raw: unknown): string[] {

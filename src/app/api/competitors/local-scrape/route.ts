@@ -4,6 +4,7 @@ import { serializeResearch } from "@/lib/research-serializer";
 import { buildEvaluationSummaryDbFields } from "@/lib/seed-data";
 import { normalizeCompetitorSite } from "@/lib/competitor-utils";
 import { fetchLocalAmazonSearch } from "@/lib/local-scrapers";
+import { sanitizeCompetitorBrand } from "@/lib/brand-utils";
 import type { CompetitorInput } from "@/lib/evaluation";
 
 export const dynamic = "force-dynamic";
@@ -110,39 +111,31 @@ function parseBoughtPastMonth(rawBadge: unknown, reviewsCount: number): number {
   return 50;
 }
 
-function inferBrand(rawBrand: unknown, title: string): string {
-  const b = String(rawBrand || "").trim();
-  if (b && b.toLowerCase() !== "unknown" && b.toLowerCase() !== "generic") {
-    return b.slice(0, 40);
-  }
-  const tokens = title
-    .replace(/[【】\[\]()（）]/g, " ")
-    .split(/[\s\-|,–—/:]+/)
-    .map((t) => t.trim())
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function shortenKeywordForRetry(keyword: string): string {
+  const tokens = keyword
+    .trim()
+    .split(/\s+/)
     .filter(Boolean);
-  for (const tok of tokens.slice(0, 3)) {
-    if (
-      tok.length >= 2 &&
-      tok.length <= 24 &&
-      !/^\d+$/.test(tok) &&
-      !/^(new|202\d|set|pack|pcs|stück|er|for|für|the|der|die|das|with|mit)$/i.test(tok)
-    ) {
-      return tok;
-    }
-  }
-  return "未知品牌";
+  if (tokens.length <= 3) return keyword.trim();
+  return tokens.slice(0, 3).join(" ");
 }
 
 function normalizeOrganicToCompetitor(
   item: AmazonOrganicItem,
-  site: "UK" | "DE"
+  site: "UK" | "DE",
+  coreKeywords: string[]
 ): CompetitorInput | null {
   if (item.is_sponsored === true || item.sponsored === true) return null;
   const asin = String(item.asin || "").trim().toUpperCase();
   if (!asin || asin.length < 6) return null;
 
   const title = String(item.title || "").trim() || `${site} ${asin}`;
-  const brand = inferBrand(item.brand, title);
+  // Never blindly take title's first word as brand; keep "" when unrecognized
+  const brand = sanitizeCompetitorBrand(item.brand, { coreKeywords });
   const imageUrl = String(item.thumbnail || item.image || item.image_url || "").trim();
   const price = parseNumericPrice(item.extracted_price, item.price);
   const rating = Math.min(5, Math.max(0, parseSafeFloat(item.rating)));
@@ -184,8 +177,8 @@ function normalizeOrganicToCompetitor(
 
 /**
  * POST /api/competitors/local-scrape
- * Zero-cost Amazon UK/DE Top-20 organic competitor capture via local open-source
- * `omkarcloud/amazon-scraper` (default http://localhost:8001).
+ * Zero-cost Amazon UK/DE serial paginated organic competitor capture (targetCount: 20–100, default 60)
+ * via local open-source scraper (default http://localhost:8001) with partial-save protection.
  */
 export async function POST(request: NextRequest) {
   try {
@@ -194,7 +187,14 @@ export async function POST(request: NextRequest) {
       site?: "UK" | "DE" | "UK_DE";
       ukKeyword?: string;
       deKeyword?: string;
+      targetCount?: number;
     };
+
+    const rawTarget = Number(body?.targetCount);
+    const targetCount = Number.isFinite(rawTarget)
+      ? Math.max(20, Math.min(100, Math.round(rawTarget)))
+      : 60;
+    const maxPages = Math.min(6, Math.max(2, Math.ceil(targetCount / 16)));
 
     const researchId = String(body?.researchId || "").trim();
     const dbResearch = researchId
@@ -206,6 +206,7 @@ export async function POST(request: NextRequest) {
 
     const ukKeyword = String(body?.ukKeyword ?? dbResearch?.ukKeyword ?? "").trim();
     const deKeyword = String(body?.deKeyword ?? dbResearch?.deKeyword ?? "").trim();
+    const coreKeywords = [ukKeyword, deKeyword, dbResearch?.name || ""].filter(Boolean);
     const requestedSite = String(body?.site || dbResearch?.targetSite || "UK").toUpperCase();
 
     const targets: Array<{ site: "UK" | "DE"; keyword: string; domain: string }> = [];
@@ -236,42 +237,128 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    const localSearchResults = await Promise.all(
-      targets.map(async (t) => {
-        const res = await fetchLocalAmazonSearch({ site: t.site, keyword: t.keyword });
-        const items: CompetitorInput[] = [];
-        const seenAsins = new Set<string>();
+    const perSiteTarget =
+      targets.length === 2 ? Math.max(20, Math.ceil(targetCount / 2)) : targetCount;
+
+    interface SitePaginationResult {
+      site: "UK" | "DE";
+      domain: string;
+      keyword: string;
+      ok: boolean;
+      pagesFetched: number;
+      stoppedByAntiBotPage: number | null;
+      blocked: boolean;
+      message?: string;
+      error?: string;
+      fallbackSearchUrl: string;
+      items: CompetitorInput[];
+    }
+
+    const localSearchResults: SitePaginationResult[] = [];
+
+    // Strictly serial per-site and per-page crawling with 1200-2000ms random jitter
+    for (const t of targets) {
+      const items: CompetitorInput[] = [];
+      const seenAsins = new Set<string>();
+      let pagesFetched = 0;
+      let stoppedByAntiBotPage: number | null = null;
+      let lastBlocked = false;
+      let lastMessage: string | undefined;
+      let lastError: string | undefined;
+      let activeKeyword = t.keyword;
+      const fallbackSearchUrl = `https://www.${t.domain}/s?k=${encodeURIComponent(
+        t.keyword
+      )}`;
+
+      for (let page = 1; page <= maxPages; page++) {
+        if (page > 1) {
+          const jitterMs = 1200 + Math.floor(Math.random() * 800);
+          await sleep(jitterMs);
+        }
+
+        let res = await fetchLocalAmazonSearch({
+          site: t.site,
+          keyword: activeKeyword,
+          page,
+        });
+
+        // UK HTTP 202 / empty first-page retry: wait 2s and retry once with shortened core keyword
+        if (
+          page === 1 &&
+          t.site === "UK" &&
+          (!res.ok || res.blocked || res.items.length === 0)
+        ) {
+          await sleep(2000);
+          const retryKw = shortenKeywordForRetry(activeKeyword);
+          activeKeyword = retryKw;
+          res = await fetchLocalAmazonSearch({
+            site: t.site,
+            keyword: retryKw,
+            page: 1,
+          });
+        }
+
+        if (res.blocked || (!res.ok && res.items.length === 0)) {
+          lastBlocked = Boolean(res.blocked || res.httpStatus === 202);
+          lastMessage = res.message;
+          lastError = res.error;
+          if (items.length > 0) {
+            stoppedByAntiBotPage = page;
+          }
+          break;
+        }
+
+        pagesFetched += 1;
+        let addedThisPage = 0;
         for (const raw of res.items) {
-          const normalized = normalizeOrganicToCompetitor(raw as AmazonOrganicItem, t.site);
+          const normalized = normalizeOrganicToCompetitor(
+            raw as AmazonOrganicItem,
+            t.site,
+            coreKeywords
+          );
           if (!normalized || seenAsins.has(normalized.asin)) continue;
           seenAsins.add(normalized.asin);
           items.push(normalized);
-          if (items.length >= 20) break;
+          addedThisPage += 1;
+          if (items.length >= perSiteTarget) break;
         }
-        return {
-          site: t.site,
-          domain: t.domain,
-          ok: items.length > 0,
-          blocked: Boolean(res.blocked),
-          message: res.message,
-          error: res.error,
-          items,
-        };
-      })
-    );
+
+        if (items.length >= perSiteTarget || addedThisPage === 0) {
+          break;
+        }
+      }
+
+      localSearchResults.push({
+        site: t.site,
+        domain: t.domain,
+        keyword: t.keyword,
+        ok: items.length > 0,
+        pagesFetched,
+        stoppedByAntiBotPage,
+        blocked: lastBlocked,
+        message: lastMessage,
+        error: lastError,
+        fallbackSearchUrl,
+        items,
+      });
+    }
 
     const allParsed = localSearchResults.flatMap((r) => r.items);
     if (allParsed.length === 0) {
+      const primaryFail = localSearchResults[0];
       const blockedMessages = localSearchResults
         .filter((r) => r.blocked && r.message)
         .map((r) => r.message);
       return NextResponse.json(
         {
           ok: false,
+          blocked: localSearchResults.some((r) => r.blocked),
+          fallbackSite: primaryFail?.site || "UK",
+          fallbackSearchUrl: primaryFail?.fallbackSearchUrl || "",
           error:
             blockedMessages.length > 0
               ? blockedMessages.join("；")
-              : "未检测到本地开源 Amazon 采集服务（localhost:8001）在线或暂无结果。请点击右上角「API 设置」查看 8001 端口状态，或直接使用免费 Chrome 插件一键推送。",
+              : "未检测到本地开源 Amazon 采集服务（localhost:8001）在线或暂无结果。请点击右上角「API 设置」查看 8001 端口状态，或直接打开亚马逊搜索页用 Chrome 插件一键推送。",
         },
         { status: 422 }
       );
@@ -280,6 +367,23 @@ export async function POST(request: NextRequest) {
     const sitesFetched = localSearchResults
       .filter((r) => r.items.length > 0)
       .map((r) => r.site);
+
+    const partialNotes = localSearchResults
+      .filter((r) => r.stoppedByAntiBotPage !== null)
+      .map(
+        (r) =>
+          `${r.site} 站第 ${r.stoppedByAntiBotPage} 页触发反爬已自动止损`
+      );
+    const blockedOtherSite = localSearchResults.find(
+      (r) => r.items.length === 0 && r.blocked
+    );
+    if (blockedOtherSite) {
+      partialNotes.push(
+        `${blockedOtherSite.site} 站触发 HTTP 202 反爬（可点击右侧链接用 Chrome 插件补采）`
+      );
+    }
+    const partialSuffix =
+      partialNotes.length > 0 ? `（${partialNotes.join("；")}）` : "";
 
     if (dbResearch) {
       let insertedCount = 0;
@@ -302,7 +406,7 @@ export async function POST(request: NextRequest) {
               data: {
                 site,
                 currency: site === "DE" ? "EUR" : "GBP",
-                brand: item.brand !== "未知品牌" ? item.brand : existing.brand,
+                brand: item.brand || existing.brand,
                 title: item.title || existing.title,
                 imageUrl: item.imageUrl || existing.imageUrl,
                 price: item.price > 0 ? item.price : existing.price,
@@ -365,8 +469,10 @@ export async function POST(request: NextRequest) {
         fetchedCount: allParsed.length,
         insertedCount,
         updatedCount,
+        fallbackSite: blockedOtherSite?.site,
+        fallbackSearchUrl: blockedOtherSite?.fallbackSearchUrl,
         competitors: serialized.competitors,
-        notice: `本地开源 Amazon 服务（8001）免费补采完成（${siteText}）：抓取前 ${allParsed.length} 条，新增 ${insertedCount} 条、去重更新 ${updatedCount} 条（0 成本）。`,
+        notice: `已成功抓取并入库 ${allParsed.length} 条（${siteText} · 新增 ${insertedCount} 条、去重更新 ${updatedCount} 条）${partialSuffix}`,
       });
     }
 
@@ -377,8 +483,10 @@ export async function POST(request: NextRequest) {
       fetchedCount: allParsed.length,
       insertedCount: allParsed.length,
       updatedCount: 0,
+      fallbackSite: blockedOtherSite?.site,
+      fallbackSearchUrl: blockedOtherSite?.fallbackSearchUrl,
       competitors: allParsed,
-      notice: `本地开源 Amazon 服务（8001）已免费获取 ${allParsed.length} 条自然搜索竞品，保存课题后持久化入库。`,
+      notice: `已成功抓取 ${allParsed.length} 条自然搜索竞品（保存课题后持久化入库）${partialSuffix}`,
     });
   } catch (error) {
     console.error("POST /api/competitors/local-scrape error:", error);

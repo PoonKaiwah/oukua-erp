@@ -23,6 +23,7 @@ import {
   type QuantVerdict,
   type StrategyTrack,
 } from "./quant-decision-engine";
+import { sanitizeCompetitorBrand } from "./brand-utils";
 import type { CompetitorSnapshotLike } from "./competitor-cleaner";
 
 export type {
@@ -305,6 +306,8 @@ export interface OnSiteMetrics {
   p75Price: number | null;
   top3Brands: BrandShare[];
   top3MonopolyPct: number;
+  identifiedBrandCount: number;
+  identifiedBrandCoveragePct: number;
   monopolyWarning: boolean;
   avgReviewsCount: number;
   p25Reviews: number;
@@ -462,7 +465,8 @@ function computePercentile(sortedAsc: number[], p: number): number | null {
 
 export function calculateOnSiteMetrics(
   competitors: CompetitorInput[],
-  referenceDate = new Date()
+  referenceDate = new Date(),
+  coreKeywords?: string[]
 ): OnSiteMetrics {
   const sampleCount = competitors.length;
   if (sampleCount === 0) {
@@ -478,6 +482,8 @@ export function calculateOnSiteMetrics(
       p75Price: null,
       top3Brands: [],
       top3MonopolyPct: 0,
+      identifiedBrandCount: 0,
+      identifiedBrandCoveragePct: 0,
       monopolyWarning: false,
       avgReviewsCount: 0,
       p25Reviews: 0,
@@ -527,6 +533,8 @@ export function calculateOnSiteMetrics(
   let allFbaCount = 0;
 
   const brandMap = new Map<string, { displayName: string; sales: number }>();
+  let identifiedBrandCount = 0;
+  let identifiedBrandSales = 0;
   const hotNewListings: OnSiteMetrics["hotNewListings"] = [];
   const weakCompetitors: WeakCompetitorSummary[] = [];
   let recent180dCount = 0;
@@ -596,13 +604,18 @@ export function calculateOnSiteMetrics(
       allFbaCount += 1;
     }
 
-    const rawBrand = (c.brand || "").trim() || "未知品牌";
-    const brandKey = rawBrand.toLowerCase();
-    const existing = brandMap.get(brandKey);
-    if (existing) {
-      existing.sales += sales;
-    } else {
-      brandMap.set(brandKey, { displayName: rawBrand, sales });
+    const cleanBrand = sanitizeCompetitorBrand(c.brand, { coreKeywords });
+    const rawBrand = cleanBrand || "未识别品牌";
+    if (cleanBrand) {
+      identifiedBrandCount += 1;
+      identifiedBrandSales += sales;
+      const brandKey = cleanBrand.toLowerCase();
+      const existing = brandMap.get(brandKey);
+      if (existing) {
+        existing.sales += sales;
+      } else {
+        brandMap.set(brandKey, { displayName: cleanBrand, sales });
+      }
     }
 
     // Weak competitor vulnerability: (reviews < 50 OR rating < 4.2) AND monthlySales >= 100
@@ -687,16 +700,23 @@ export function calculateOnSiteMetrics(
     }
   }
 
+  const identifiedBrandCoveragePct =
+    sampleCount > 0 ? round1((identifiedBrandCount / sampleCount) * 100) : 0;
   const sortedBrands = Array.from(brandMap.values()).sort((a, b) => b.sales - a.sales);
   const top3Brands: BrandShare[] = sortedBrands.slice(0, 3).map((b) => ({
     brand: b.displayName,
     monthlySales: b.sales,
-    sharePct: totalMonthlySales > 0 ? round1((b.sales / totalMonthlySales) * 100) : 0,
+    sharePct:
+      identifiedBrandSales > 0
+        ? round1((b.sales / identifiedBrandSales) * 100)
+        : 0,
   }));
 
   const top3SalesSum = sortedBrands.slice(0, 3).reduce((acc, b) => acc + b.sales, 0);
   const top3MonopolyPct =
-    totalMonthlySales > 0 ? round1((top3SalesSum / totalMonthlySales) * 100) : 0;
+    identifiedBrandCount >= 3 && identifiedBrandSales > 0
+      ? round1((top3SalesSum / identifiedBrandSales) * 100)
+      : 0;
 
   const avgRating = ratingCount > 0 ? round2(totalRating / ratingCount) : 0;
   const ratingSweetSpot = avgRating >= 3.8 && avgRating <= 4.4;
@@ -728,7 +748,9 @@ export function calculateOnSiteMetrics(
     p75Price: p75P !== null ? round2(p75P) : null,
     top3Brands,
     top3MonopolyPct,
-    monopolyWarning: top3MonopolyPct > 60,
+    identifiedBrandCount,
+    identifiedBrandCoveragePct,
+    monopolyWarning: identifiedBrandCount >= 3 && top3MonopolyPct > 60,
     avgReviewsCount: Math.round(totalReviews / sampleCount),
     p25Reviews: p25R !== null ? Math.round(p25R) : 0,
     medianReviewsCount: medR !== null ? Math.round(medR) : 0,
@@ -1048,7 +1070,14 @@ export function evaluateResearch(
   input: ResearchFormInput,
   referenceDate = new Date()
 ): EvaluationResult {
-  const onsite = calculateOnSiteMetrics(input.competitors, referenceDate);
+  const coreKeywords = [input.ukKeyword || "", input.deKeyword || "", input.name || ""].filter(
+    Boolean
+  );
+  const onsite = calculateOnSiteMetrics(
+    input.competitors,
+    referenceDate,
+    coreKeywords
+  );
   const profit = calculateProfitMetrics(input, onsite);
 
   // Exact SKILL.md §2.1 Sea Freight Reverse Gate (UK 38d / DE 42d + 14d FBA + 6d Pack/QC + Supplier Lead)
@@ -1123,8 +1152,8 @@ export function evaluateResearch(
     (c) => normalizedSiteOf(c) === "DE"
   );
 
-  const ukOnsite = calculateOnSiteMetrics(ukCompetitors, referenceDate);
-  const deOnsite = calculateOnSiteMetrics(deCompetitors, referenceDate);
+  const ukOnsite = calculateOnSiteMetrics(ukCompetitors, referenceDate, coreKeywords);
+  const deOnsite = calculateOnSiteMetrics(deCompetitors, referenceDate, coreKeywords);
 
   const resolvedFiveYearClass =
     input.trendFiveYearClass || input.trendData?.analysis?.fiveYearClass || "";

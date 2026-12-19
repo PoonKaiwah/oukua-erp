@@ -217,29 +217,33 @@ export async function probeLocalScraperHealth(
 
 /**
  * Local Amazon Scraper (`omkarcloud/amazon-scraper`) — `/products/search`
- * Supports UK (`co.uk`) and DE (`de`), strict 5-second timeout.
+ * Supports UK (`GB` / `amazon.co.uk`) and DE (`DE` / `amazon.de`) + serial `page` pagination.
  */
 export async function fetchLocalAmazonSearch(params: {
   site: "UK" | "DE";
   keyword: string;
+  page?: number;
 }): Promise<{
   ok: boolean;
   items: Record<string, unknown>[];
   blocked?: boolean;
+  httpStatus?: number;
   message?: string;
   error?: string;
 }> {
   const cfg = await getLocalScrapersConfig();
   if (!cfg.enabled) return { ok: false, items: [], error: "local_disabled" };
 
-  const country = params.site === "DE" ? "de" : "uk";
+  const country = params.site === "DE" ? "DE" : "GB";
   const domain = params.site === "DE" ? "amazon.de" : "amazon.co.uk";
+  const page = Math.max(1, Math.min(10, Math.round(params.page ?? 1)));
   const qs = new URLSearchParams({
     query: params.keyword,
     q: params.keyword,
     country,
     domain,
     amazon_domain: domain,
+    page: String(page),
   });
 
   const res = await fetchLocalJson<unknown>(
@@ -266,11 +270,15 @@ export async function fetchLocalAmazonSearch(params: {
   );
   const blocked =
     !Array.isArray(raw) && Boolean((raw as Record<string, unknown>).blocked);
+  const httpStatus =
+    !Array.isArray(raw) && typeof (raw as Record<string, unknown>).httpStatus === "number"
+      ? Number((raw as Record<string, unknown>).httpStatus)
+      : res.status;
   const message =
     !Array.isArray(raw) && typeof (raw as Record<string, unknown>).message === "string"
       ? String((raw as Record<string, unknown>).message)
       : undefined;
-  return { ok: valid.length > 0, items: valid, blocked, message };
+  return { ok: valid.length > 0, items: valid, blocked, httpStatus, message };
 }
 
 /**

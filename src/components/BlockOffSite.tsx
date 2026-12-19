@@ -947,16 +947,26 @@ export function BlockOffSite({
             >
               <span className="leading-relaxed">{trendNotice.text}</span>
               {trendNotice.showConfigLink && (
-                <button
-                  type="button"
-                  onClick={() =>
-                    window.dispatchEvent(new CustomEvent("erp-open-api-settings"))
-                  }
-                  className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-[#111827] px-2.5 py-1 text-[11px] font-medium text-white hover:bg-[#374151] transition cursor-pointer"
-                >
-                  <SlidersHorizontal className="h-3 w-3" />
-                  立即配置 API Key
-                </button>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => trendsCsvRef.current?.click()}
+                    className="inline-flex items-center gap-1 rounded-lg border border-[#D1D5DB] bg-white px-2.5 py-1 text-[11px] font-medium text-[#111827] hover:bg-[#F3F4F6] transition cursor-pointer"
+                  >
+                    <Upload className="h-3 w-3" />
+                    导入官方 CSV
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      window.dispatchEvent(new CustomEvent("erp-open-api-settings"))
+                    }
+                    className="inline-flex items-center gap-1 rounded-lg bg-[#111827] px-2.5 py-1 text-[11px] font-medium text-white hover:bg-[#374151] transition cursor-pointer"
+                  >
+                    <SlidersHorizontal className="h-3 w-3" />
+                    检查代理设置
+                  </button>
+                </div>
               )}
             </div>
           )}

@@ -1,4 +1,5 @@
 import { resolveLaunchDateAndDays } from "./listing-date-utils";
+import { sanitizeCompetitorBrand } from "./brand-utils";
 
 export type MetricDataSourceTag =
   | "VERIFIED"
@@ -264,7 +265,8 @@ function isAmazonSelfBrand(brand: string | undefined, title: string | undefined)
 function enrichSample(
   c: CleanableCompetitor,
   site: MarketplaceSite,
-  referenceDate: Date
+  referenceDate: Date,
+  coreKeywords?: string[]
 ): CleanedCompetitorSample {
   const dateInfo = resolveLaunchDateAndDays({
     listingDate: c.listingDate,
@@ -274,14 +276,16 @@ function enrichSample(
   const badges = Array.isArray(c.listingBadges) ? c.listingBadges : [];
   const hasAPlus = badges.some((b) => /a\+/i.test(String(b || "")));
   const hasVideo = badges.some((b) => /video|视频/i.test(String(b || "")));
+  const sanitizedBrand = sanitizeCompetitorBrand(c.brand, { coreKeywords });
 
   return {
     ...c,
+    brand: sanitizedBrand,
     normalizedSite: site,
     resolvedListingDate: dateInfo.listingDate,
     resolvedDaysSinceLaunch: dateInfo.daysSinceLaunch,
     isCnSeller: isCnSellerOrigin(c.sellerOrigin),
-    isAmazonSelf: isAmazonSelfBrand(c.brand, c.title),
+    isAmazonSelf: isAmazonSelfBrand(sanitizedBrand || c.brand, c.title),
     hasAPlus,
     hasVideo,
   };
@@ -462,7 +466,7 @@ export function cleanCompetitorSamples(
       zombie += 1;
       continue;
     }
-    nonZombie.push(enrichSample(c, site, referenceDate));
+    nonZombie.push(enrichSample(c, site, referenceDate, options.coreKeywords));
   }
 
   // Step 3: Lightweight title stem relevance check (only activates if coreKeywords have valid Latin/DE stems

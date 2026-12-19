@@ -8,6 +8,7 @@ import {
 import { inferSeasonality } from "@/lib/seasonality";
 import { fetchTextWithOptionalProxy } from "@/lib/proxy-fetch";
 import { fetchLocalGoogleTrends } from "@/lib/local-scrapers";
+import { fetchDirectGoogleTrends } from "@/lib/trends-direct-server";
 
 export const dynamic = "force-dynamic";
 
@@ -197,14 +198,29 @@ export async function POST(request: NextRequest) {
         );
       }
 
-      // Channel 1: Zero-cost Local Google Scraper (5s timeout)
-      const localUs = await fetchLocalGoogleTrends({
+      // Channel 1: Zero-cost Local Google Scraper (localhost:8002)
+      let usSeries = await fetchLocalGoogleTrends({
         keyword: usKeyword,
         geo: "US",
         date: timeframe,
       });
-      if (localUs.ok && localUs.points.length >= 3) {
-        const pts: TrendPoint[] = localUs.points.map((p) => ({
+      let usEngine: "local_scraper" | "direct_google_trends" = "local_scraper";
+
+      // Channel 2: Built-in Zero-Key Direct Google Trends Fallback (when 8002 is offline/timeout)
+      if (!usSeries.ok || usSeries.points.length < 3) {
+        const directUs = await fetchDirectGoogleTrends({
+          keyword: usKeyword,
+          geo: "US",
+          date: timeframe,
+        });
+        if (directUs.ok && directUs.points.length >= 3) {
+          usSeries = directUs;
+          usEngine = "direct_google_trends";
+        }
+      }
+
+      if (usSeries.ok && usSeries.points.length >= 3) {
+        const pts: TrendPoint[] = usSeries.points.map((p) => ({
           date: p.date,
           value: p.value,
         }));
@@ -217,9 +233,11 @@ export async function POST(request: NextRequest) {
           analysis.fiveYearClass === "CONFIRMED_SEASONAL";
         return NextResponse.json({
           ok: true,
-          engine: "local_scraper",
+          engine: usEngine,
           validated,
-          summary: `北美 US 5年校验（本地免费引擎）：均值 ${analysis.overallAvg} / 近期 ${analysis.recentAvg}，判定「${
+          summary: `北美 US 5年校验（${
+            usEngine === "local_scraper" ? "本地 8002 免费引擎" : "内置直连免费兜底"
+          }）：均值 ${analysis.overallAvg} / 近期 ${analysis.recentAvg}，判定「${
             analysis.fiveYearBadge || analysis.detectedStatus
           }」${validated ? "，具备北美先行验证需求基础" : "，北美需求偏弱"}。`,
           analysis,
@@ -230,7 +248,7 @@ export async function POST(request: NextRequest) {
         {
           ok: false,
           error:
-            "本地 Google 开源采集服务（localhost:8002）未启动或暂未返回北美 US 趋势数据。请在「API 设置」查看 8002 端口状态并启动 omkarcloud/google-scraper，或直接手动勾选「北美已验证热销」。",
+            "未能获取北美 US 5 年趋势（本地 8002 服务与内置直连均未返回数据）。请检查本地网络代理连通性，或直接手动勾选「北美已验证热销」。",
         },
         { status: 422 }
       );
@@ -249,8 +267,8 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // Channel 1 (Priority): Zero-cost Local Open-Source Google Scraper (localhost:8002, 5s timeout)
-    const [localUk, localDe] = await Promise.all([
+    // Channel 1 (Priority): Zero-cost Local Open-Source Google Scraper (localhost:8002)
+    let [ukPointsRes, dePointsRes] = await Promise.all([
       ukKeyword
         ? fetchLocalGoogleTrends({ keyword: ukKeyword, geo: "GB", date: timeframe })
         : Promise.resolve({ ok: false, points: [] as Array<{ date: string; value: number }> }),
@@ -259,8 +277,32 @@ export async function POST(request: NextRequest) {
         : Promise.resolve({ ok: false, points: [] as Array<{ date: string; value: number }> }),
     ]);
 
-    if (localUk.points.length >= 3 || localDe.points.length >= 3) {
-      const points = mergeUkDeSeries(localUk.points, localDe.points);
+    let usedDirectFallback = false;
+
+    // Channel 2 (Seamless Zero-Key Built-in Direct Fallback): fill any missing site when 8002 is offline/timeout
+    const needDirectUk = Boolean(ukKeyword && ukPointsRes.points.length < 3);
+    const needDirectDe = Boolean(deKeyword && dePointsRes.points.length < 3);
+    if (needDirectUk || needDirectDe) {
+      const [directUk, directDe] = await Promise.all([
+        needDirectUk
+          ? fetchDirectGoogleTrends({ keyword: ukKeyword, geo: "GB", date: timeframe })
+          : Promise.resolve(null),
+        needDirectDe
+          ? fetchDirectGoogleTrends({ keyword: deKeyword, geo: "DE", date: timeframe })
+          : Promise.resolve(null),
+      ]);
+      if (directUk && directUk.points.length >= 3) {
+        ukPointsRes = directUk;
+        usedDirectFallback = true;
+      }
+      if (directDe && directDe.points.length >= 3) {
+        dePointsRes = directDe;
+        usedDirectFallback = true;
+      }
+    }
+
+    if (ukPointsRes.points.length >= 3 || dePointsRes.points.length >= 3) {
+      const points = mergeUkDeSeries(ukPointsRes.points, dePointsRes.points);
       const analysis = analyzeTrendSeries(points);
       const inferredSeason = inferSeasonality({
         trendPoints: points,
@@ -282,9 +324,13 @@ export async function POST(request: NextRequest) {
 
       return NextResponse.json({
         configured: true,
-        engine: "local_scraper",
+        engine: usedDirectFallback ? "direct_google_trends" : "local_scraper",
         fromCache: false,
-        notice: `已通过本地零成本开源服务（omkarcloud/google-scraper）拉取过去 5 年趋势（0 额度消耗）${
+        notice: `已通过${
+          usedDirectFallback
+            ? "内置免 Key 直连 Google Trends 通道"
+            : "本地零成本开源服务（localhost:8002）"
+        }拉取过去 5 年趋势（0 额度消耗）${
           analysis.fiveYearBadge ? ` · 判定：${analysis.fiveYearBadge}` : ""
         }`,
         dataset,
@@ -292,7 +338,7 @@ export async function POST(request: NextRequest) {
       });
     }
 
-    // Local Google Scraper unavailable -> guide user to start free localhost:8002 or upload official CSV
+    // Both 8002 and built-in direct fallback failed -> optional SerpApi or guide user to check proxy / upload official CSV
     const dbSetting = await prisma.appSetting.findUnique({
       where: { key: "SERPAPI_KEY" },
     });
@@ -303,7 +349,7 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({
         configured: false,
         message:
-          "未检测到本地免费 Google 趋势服务（localhost:8002 · omkarcloud/google-scraper）。请先在终端启动本地 8002 服务，或直接点击「导入官方 CSV」上传 Google Trends 5 年曲线文件（0 成本）。",
+          "未能连通本地 8002 服务与内置 Google Trends 直连通道。请检查本地网络代理设置是否正常，或直接点击「导入谷歌趋势 CSV」上传官方 5 年曲线文件（0 成本）。",
       });
     }
 
