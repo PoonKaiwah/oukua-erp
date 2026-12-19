@@ -11,7 +11,7 @@ export const LOCAL_SCRAPER_SETTING_KEYS = {
 export const DEFAULT_LOCAL_AMAZON_URL = "http://localhost:8001";
 export const DEFAULT_LOCAL_GOOGLE_URL = "http://localhost:8002";
 export const DEFAULT_LOCAL_TIKTOK_URL = "http://localhost:8003";
-export const LOCAL_SCRAPER_TIMEOUT_MS = 5000;
+export const LOCAL_SCRAPER_TIMEOUT_MS = 15000;
 
 export interface LocalScrapersConfig {
   enabled: boolean;
@@ -222,7 +222,13 @@ export async function probeLocalScraperHealth(
 export async function fetchLocalAmazonSearch(params: {
   site: "UK" | "DE";
   keyword: string;
-}): Promise<{ ok: boolean; items: Record<string, unknown>[]; error?: string }> {
+}): Promise<{
+  ok: boolean;
+  items: Record<string, unknown>[];
+  blocked?: boolean;
+  message?: string;
+  error?: string;
+}> {
   const cfg = await getLocalScrapersConfig();
   if (!cfg.enabled) return { ok: false, items: [], error: "local_disabled" };
 
@@ -258,7 +264,13 @@ export async function fetchLocalAmazonSearch(params: {
   const valid = list.filter(
     (x): x is Record<string, unknown> => Boolean(x && typeof x === "object")
   );
-  return { ok: valid.length > 0, items: valid };
+  const blocked =
+    !Array.isArray(raw) && Boolean((raw as Record<string, unknown>).blocked);
+  const message =
+    !Array.isArray(raw) && typeof (raw as Record<string, unknown>).message === "string"
+      ? String((raw as Record<string, unknown>).message)
+      : undefined;
+  return { ok: valid.length > 0, items: valid, blocked, message };
 }
 
 /**

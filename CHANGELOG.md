@@ -2,6 +2,13 @@
 
 All notable changes to **欧跨 ERP（Amazon UK & DE 跨境自研系统）** are documented in this file.
 
+## [2026-12-19] 内置零依赖本地采集服务（8001/8002）与全站接口调通
+
+### 内置开箱即用本地开源采集微服务
+- **新增 `scrapers/amazon-scraper/server.mjs`（8001 端口）**：零外部依赖 Node.js 微服务，兼容 `/health`、`/products/search` 与 `/products/details`；自动探测本机代理（`127.0.0.1:7890` / `HTTPS_PROXY`），强制注入站点币种 Cookie（`i18n-prefs=EUR` / `GBP`）防止 VPN 出口节点触发日元/美元误显示，精准解析售价、品牌、星级、评论数、重量、尺寸与类目；如遇 Amazon 反爬校验（HTTP 202/CAPTCHA）诚实返回 `blocked` 状态并提示使用 Chrome 插件采集。
+- **新增 `scrapers/google-scraper/server.mjs`（8002 端口）**：零外部依赖 Node.js 微服务，兼容 `/health`、`/trends/interest-over-time`（完整 5 年 261 周真实 Google Trends 曲线，支持会话 Cookie 预热防 429）、`/shopping` 与 `/autocomplete`。
+- **同步更新 `启动欧跨ERP.command`、`src/lib/local-scrapers.ts`、`src/app/api/competitors/local-scrape/route.ts`、`src/app/api/system/ports/route.ts`**：支持双击自动检测并拉起 `scrapers/*/server.mjs`，将本地采集查询超时提升至 `15s`，并区分「端口未启动」与「站点反爬拦截」提示。
+
 ## [2026-12-19] 全站统一量化通行证、修复 idealo 离群锚点、首页抽屉全宽化与本地采集一键拉起
 
 ### 选品工作台清理旧打分残留 & `idealo.de` 异常高价锚点防护

@@ -53,7 +53,7 @@ export async function GET() {
           statusText: amazonProbe.ok ? "在线就绪" : "未启动",
           detail: amazonProbe.message,
           launchCommand:
-            "docker run -p 8001:8000 ghcr.io/omkarcloud/amazon-scraper:latest",
+            "PORT=8001 node scrapers/amazon-scraper/server.mjs",
         },
         {
           id: "google",
@@ -65,7 +65,7 @@ export async function GET() {
           statusText: googleProbe.ok ? "在线就绪" : "未启动",
           detail: googleProbe.message,
           launchCommand:
-            "docker run -p 8002:8000 ghcr.io/omkarcloud/google-scraper:latest",
+            "PORT=8002 node scrapers/google-scraper/server.mjs",
         },
         {
           id: "tiktok",

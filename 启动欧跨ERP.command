@@ -143,7 +143,11 @@ ensure_scraper_service() {
   echo "   🔄 [$port] 正在后台拉起 $label（目录：$target_dir）..."
   : > "$log_file"
 
-  if [[ -x "$target_dir/start.sh" ]]; then
+  if [[ -f "$target_dir/server.mjs" ]] && command -v node >/dev/null 2>&1; then
+    (cd "$target_dir" && PORT="$port" node server.mjs >> "$log_file" 2>&1) &
+    STARTED_PIDS+=($!)
+    return 0
+  elif [[ -x "$target_dir/start.sh" ]]; then
     (cd "$target_dir" && PORT="$port" ./start.sh >> "$log_file" 2>&1) &
     STARTED_PIDS+=($!)
     return 0

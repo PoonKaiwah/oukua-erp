@@ -252,6 +252,8 @@ export async function POST(request: NextRequest) {
           site: t.site,
           domain: t.domain,
           ok: items.length > 0,
+          blocked: Boolean(res.blocked),
+          message: res.message,
           error: res.error,
           items,
         };
@@ -260,11 +262,16 @@ export async function POST(request: NextRequest) {
 
     const allParsed = localSearchResults.flatMap((r) => r.items);
     if (allParsed.length === 0) {
+      const blockedMessages = localSearchResults
+        .filter((r) => r.blocked && r.message)
+        .map((r) => r.message);
       return NextResponse.json(
         {
           ok: false,
           error:
-            "未检测到本地开源 Amazon 采集服务（localhost:8001 · omkarcloud/amazon-scraper）在线或暂无结果。请点击右上角「API 设置」查看 8001 端口状态与启动命令，或直接使用免费 Chrome 插件一键推送。",
+            blockedMessages.length > 0
+              ? blockedMessages.join("；")
+              : "未检测到本地开源 Amazon 采集服务（localhost:8001）在线或暂无结果。请点击右上角「API 设置」查看 8001 端口状态，或直接使用免费 Chrome 插件一键推送。",
         },
         { status: 422 }
       );
